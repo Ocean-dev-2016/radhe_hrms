@@ -164,7 +164,7 @@ if ($action === 'prepare_bulk_email') {
 
     $email_html = "<div style='font-family: Arial, Helvetica, sans-serif; max-width: 650px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.05);'>
         <div style='background: linear-gradient(135deg, #1e40af, #3b82f6); padding: 24px; text-align: center; color: #ffffff;'>
-            <h2 style='margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.5px;'>Radhe Advisory</h2>
+            <h2 style='margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.5px;'>Radhe Consultancy</h2>
             <p style='margin: 6px 0 0; font-size: 13px; opacity: 0.9;'>Labour Law & HR Compliance Solutions</p>
         </div>
         <div style='padding: 30px; background-color: #ffffff; color: #334155; line-height: 1.6;'>
@@ -182,7 +182,7 @@ if ($action === 'prepare_bulk_email') {
                     Download Attachment (" . $file_size_mb . " MB)
                 </a>
                 <p style='margin: 10px 0 0 0; font-size: 11px; color: #64748b;'>
-                    (Direct high-speed download link from Radhe Advisory)
+                    (Direct high-speed download link from Radhe Consultancy)
                 </p>
             </div>";
         } else {
@@ -195,7 +195,7 @@ if ($action === 'prepare_bulk_email') {
 
     $email_html .= "</div>
         <div style='background-color: #f8fafc; padding: 18px; text-align: center; font-size: 12px; color: #94a3b8; border-top: 1px solid #e2e8f0;'>
-            <p style='margin: 0;'>This email was sent from <strong>Radhe Advisory</strong>.</p>
+            <p style='margin: 0;'>This email was sent from <strong>Radhe Consultancy</strong>.</p>
         </div>
     </div>";
 

@@ -43,7 +43,7 @@ if (isset($_POST['send_bulk_mail'])) {
         } elseif ($company_filter_type === 'establishment') {
             $filter_clause = " AND establishment_registration_number IS NOT NULL AND TRIM(establishment_registration_number) != '' AND TRIM(establishment_registration_number) != '0'";
         }
-        
+
         $all_active_companies = $ai_db->aiGetQueryObj("SELECT id, company_name, email FROM tbl_vendors_companies WHERE status='active' AND email IS NOT NULL AND TRIM(email) != '' $filter_clause ORDER BY company_name ASC");
         if (!empty($all_active_companies)) {
             foreach ($all_active_companies as $comp) {
@@ -114,7 +114,7 @@ if (isset($_POST['send_bulk_mail'])) {
     // Build email HTML body
     $email_html = "<div style='font-family: Arial, Helvetica, sans-serif; max-width: 650px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.05);'>
         <div style='background: linear-gradient(135deg, #1e40af, #3b82f6); padding: 24px; text-align: center; color: #ffffff;'>
-            <h2 style='margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.5px;'>Radhe Advisory</h2>
+            <h2 style='margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.5px;'>Radhe Consultancy</h2>
             <p style='margin: 6px 0 0; font-size: 13px; opacity: 0.9;'>Labour Law & HR Compliance Solutions</p>
         </div>
         <div style='padding: 30px; background-color: #ffffff; color: #334155; line-height: 1.6;'>
@@ -129,7 +129,7 @@ if (isset($_POST['send_bulk_mail'])) {
 
     $email_html .= "</div>
         <div style='background-color: #f8fafc; padding: 18px; text-align: center; font-size: 12px; color: #94a3b8; border-top: 1px solid #e2e8f0;'>
-            <p style='margin: 0;'>This email was sent from <strong>Radhe Advisory</strong>.</p>
+            <p style='margin: 0;'>This email was sent from <strong>Radhe Consultancy</strong>.</p>
         </div>
     </div>";
 
@@ -514,18 +514,18 @@ include 'includes/sidebar.php';
 
 <script>
     // Master list of companies with criteria data
-    const allCompaniesData = <?php echo json_encode(array_map(function($c) {
-        return [
-            'id' => (string) $c->id,
-            'company_name' => (string) $c->company_name,
-            'email' => (string) $c->email,
-            'pf_code' => trim((string) ($c->pf_code ?? '')),
-            'esic_code' => trim((string) ($c->esic_code ?? '')),
-            'lwf_id' => trim((string) ($c->lwf_id ?? '')),
-            'factory_license_number' => trim((string) ($c->factory_license_number ?? '')),
-            'establishment_registration_number' => trim((string) ($c->establishment_registration_number ?? ''))
-        ];
-    }, $companies)); ?>;
+    const allCompaniesData = <?php echo json_encode(array_map(function ($c) {
+                                    return [
+                                        'id' => (string) $c->id,
+                                        'company_name' => (string) $c->company_name,
+                                        'email' => (string) $c->email,
+                                        'pf_code' => trim((string) ($c->pf_code ?? '')),
+                                        'esic_code' => trim((string) ($c->esic_code ?? '')),
+                                        'lwf_id' => trim((string) ($c->lwf_id ?? '')),
+                                        'factory_license_number' => trim((string) ($c->factory_license_number ?? '')),
+                                        'establishment_registration_number' => trim((string) ($c->establishment_registration_number ?? ''))
+                                    ];
+                                }, $companies)); ?>;
 
     let quill;
     document.addEventListener("DOMContentLoaded", function() {
