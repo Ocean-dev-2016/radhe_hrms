@@ -261,14 +261,6 @@ function hasPerm($module, $action = 'view')
                     </li>
                 <?php endif; ?>
 
-                <!-- Niya HRMS -->
-                <li>
-                    <a href="hrms/">
-                        <i class="ti ti-device-laptop-analytics"></i><span>Niya HRMS</span>
-                    </a>
-                </li>
-
-
                 <!-- Plan Maker Task Queue (helper) -->
                 <!-- <?php if (hasPerm('plan_maker')): ?>
                 <li>
