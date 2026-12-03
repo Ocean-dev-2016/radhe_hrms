@@ -61,9 +61,9 @@ $ai_db->aiQuery("UPDATE tbl_email_queue SET status = 'failed', error_message = C
 $today_row = $ai_db->aiGetQueryObj("SELECT COUNT(*) as sent_today FROM tbl_email_queue WHERE status = 'sent' AND DATE(sent_at) = CURDATE()");
 $sent_today = intval($today_row[0]->sent_today ?? 0);
 
-// Daily Max 50 Emails, max 5 emails per Cron run (~10-20 sec per run, zero server load)
+// Daily Max 50 Emails, max 10 emails per Cron run (~20-30 sec per run, zero server load)
 $daily_limit = 50;
-$batch_limit = 5;
+$batch_limit = 10;
 $remaining_today = $daily_limit - $sent_today;
 
 echo "<div style='font-family: Arial, sans-serif; padding: 25px; max-width: 700px; margin: 20px auto; border: 1px solid #e2e8f0; border-radius: 10px; background: #ffffff; box-shadow: 0 4px 6px rgba(0,0,0,0.05);'>";
