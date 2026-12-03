@@ -275,7 +275,7 @@ if ($action === 'prepare_bulk_email') {
     echo json_encode([
         'status' => 'queued',
         'total' => $queued_count,
-        'message' => "Successfully added {$queued_count} emails into Queue! (Max 5 emails will be sent per day via Cron Runner)."
+        'message' => "Successfully added {$queued_count} emails into Queue! (Max 50 emails will be sent per day via Cron Runner)."
     ]);
     exit;
 }
