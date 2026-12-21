@@ -98,13 +98,6 @@ header('Content-Type: text/html; charset=utf-8');
 
         $create_res = $ai_db->aiQuery($sql);
 
-        // Check and Add branch column to tbl_users if not exists
-        $user_col_check = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_users` LIKE 'branch'");
-        if (empty($user_col_check)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_users` ADD COLUMN `branch` VARCHAR(255) DEFAULT 'All' AFTER `dept`");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>branch</code> column to <code>tbl_users</code> table.</div>";
-        }
-
         // Update user_type enum in tbl_users to include 'branch' if not already present
         $alter_user_type = $ai_db->aiQuery("ALTER TABLE `tbl_users` MODIFY COLUMN `user_type` ENUM('admin','employee','consumer','companies','branch') NOT NULL DEFAULT 'employee'");
         if ($alter_user_type !== false) {
@@ -113,78 +106,59 @@ header('Content-Type: text/html; charset=utf-8');
             echo "<div class='error'><strong>Notice:</strong> Could not alter <code>user_type</code> ENUM: " . mysqli_error($ai_conn) . "</div>";
         }
 
-        // Check and Add filter_type column to tbl_bulk_email_logs
-        $col_filter_type = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_bulk_email_logs` LIKE 'filter_type'");
-        if (empty($col_filter_type)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_bulk_email_logs` ADD COLUMN `filter_type` VARCHAR(100) DEFAULT 'All' AFTER `to_email`");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>filter_type</code> column to <code>tbl_bulk_email_logs</code> table.</div>";
+        /**
+         * Add a column to a table if it does not already exist.
+         */
+        function syncColumnIfMissing($ai_db, $ai_conn, $table, $column, $definition)
+        {
+            $table_safe = preg_replace('/[^a-zA-Z0-9_]/', '', $table);
+            $col_safe = preg_replace('/[^a-zA-Z0-9_]/', '', $column);
+            $check = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `{$table_safe}` LIKE '{$col_safe}'");
+            if (empty($check)) {
+                $res = $ai_db->aiQuery("ALTER TABLE `{$table_safe}` ADD COLUMN `{$col_safe}` {$definition}");
+                if ($res !== false) {
+                    echo "<div class='info'><strong>Updated:</strong> Added <code>{$col_safe}</code> column to <code>{$table_safe}</code> table.</div>";
+                } else {
+                    echo "<div class='error'><strong>Error:</strong> Failed adding <code>{$col_safe}</code> to <code>{$table_safe}</code>: " . mysqli_error($ai_conn) . "</div>";
+                }
+            }
         }
 
-        // Check and Add establishment_registration_number to tbl_vendors_companies
-        $col_est_reg = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_vendors_companies` LIKE 'establishment_registration_number'");
-        if (empty($col_est_reg)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_vendors_companies` ADD COLUMN `establishment_registration_number` VARCHAR(255) NULL AFTER `ptec_number`");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>establishment_registration_number</code> column to <code>tbl_vendors_companies</code> table.</div>";
-        }
+        $column_migrations = [
+            // tbl_bulk_email_logs
+            ['tbl_bulk_email_logs', 'filter_type', "VARCHAR(100) DEFAULT 'All' AFTER `to_email`"],
 
-        // Check and Add created_by & updated_by columns to tbl_vendors_companies
-        $col_created_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_vendors_companies` LIKE 'created_by'");
-        if (empty($col_created_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_vendors_companies` ADD COLUMN `created_by` VARCHAR(255) NULL AFTER `status`");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>created_by</code> column to <code>tbl_vendors_companies</code> table.</div>";
-        }
-        $col_updated_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_vendors_companies` LIKE 'updated_by'");
-        if (empty($col_updated_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_vendors_companies` ADD COLUMN `updated_by` VARCHAR(255) NULL AFTER `created_by`");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>updated_by</code> column to <code>tbl_vendors_companies</code> table.</div>";
-        }
+            // tbl_factory_quotations
+            ['tbl_factory_quotations', 'office_branch', "varchar(255) DEFAULT 'Rajkot'"],
+            ['tbl_factory_quotations', 'created_by', "varchar(255) DEFAULT NULL"],
+            ['tbl_factory_quotations', 'updated_by', "varchar(255) DEFAULT NULL"],
 
-        // Check and Add created_by & updated_by columns to tbl_vendors_consumers
-        $cons_created_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_vendors_consumers` LIKE 'created_by'");
-        if (empty($cons_created_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_vendors_consumers` ADD COLUMN `created_by` VARCHAR(255) NULL AFTER `office_branch`");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>created_by</code> column to <code>tbl_vendors_consumers</code> table.</div>";
-        }
-        $cons_updated_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_vendors_consumers` LIKE 'updated_by'");
-        if (empty($cons_updated_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_vendors_consumers` ADD COLUMN `updated_by` VARCHAR(255) NULL AFTER `created_by`");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>updated_by</code> column to <code>tbl_vendors_consumers</code> table.</div>";
-        }
+            // tbl_factory_renewals
+            ['tbl_factory_renewals', 'office_branch', "varchar(255) DEFAULT 'Rajkot'"],
+            ['tbl_factory_renewals', 'created_by', "varchar(255) DEFAULT NULL"],
+            ['tbl_factory_renewals', 'updated_by', "varchar(255) DEFAULT NULL"],
 
-        // Check and Add created_by & updated_by columns to tbl_factory_quotations
-        $fq_created_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_factory_quotations` LIKE 'created_by'");
-        if (empty($fq_created_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_factory_quotations` ADD COLUMN `created_by` VARCHAR(255) NULL");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>created_by</code> column to <code>tbl_factory_quotations</code> table.</div>";
-        }
-        $fq_updated_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_factory_quotations` LIKE 'updated_by'");
-        if (empty($fq_updated_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_factory_quotations` ADD COLUMN `updated_by` VARCHAR(255) NULL");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>updated_by</code> column to <code>tbl_factory_quotations</code> table.</div>";
-        }
+            // tbl_stability
+            ['tbl_stability', 'created_by', "varchar(255) DEFAULT NULL"],
+            ['tbl_stability', 'updated_by', "varchar(255) DEFAULT NULL"],
 
-        // Check and Add created_by & updated_by columns to tbl_factory_renewals
-        $fr_created_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_factory_renewals` LIKE 'created_by'");
-        if (empty($fr_created_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_factory_renewals` ADD COLUMN `created_by` VARCHAR(255) NULL");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>created_by</code> column to <code>tbl_factory_renewals</code> table.</div>";
-        }
-        $fr_updated_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_factory_renewals` LIKE 'updated_by'");
-        if (empty($fr_updated_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_factory_renewals` ADD COLUMN `updated_by` VARCHAR(255) NULL");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>updated_by</code> column to <code>tbl_factory_renewals</code> table.</div>";
-        }
+            // tbl_users
+            ['tbl_users', 'branch', "VARCHAR(255) DEFAULT 'All' AFTER `dept`"],
+            ['tbl_users', 'file_path', "varchar(255) DEFAULT ''"],
 
-        // Check and Add created_by & updated_by columns to tbl_stability
-        $st_created_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_stability` LIKE 'created_by'");
-        if (empty($st_created_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_stability` ADD COLUMN `created_by` VARCHAR(255) NULL");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>created_by</code> column to <code>tbl_stability</code> table.</div>";
-        }
-        $st_updated_by = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_stability` LIKE 'updated_by'");
-        if (empty($st_updated_by)) {
-            $ai_db->aiQuery("ALTER TABLE `tbl_stability` ADD COLUMN `updated_by` VARCHAR(255) NULL");
-            echo "<div class='info'><strong>Updated:</strong> Added <code>updated_by</code> column to <code>tbl_stability</code> table.</div>";
+            // tbl_vendors_companies
+            ['tbl_vendors_companies', 'establishment_registration_number', "varchar(255) DEFAULT NULL"],
+            ['tbl_vendors_companies', 'created_by', "varchar(255) DEFAULT NULL"],
+            ['tbl_vendors_companies', 'updated_by', "varchar(255) DEFAULT NULL"],
+
+            // tbl_vendors_consumers
+            ['tbl_vendors_consumers', 'office_branch', "varchar(255) DEFAULT 'Rajkot'"],
+            ['tbl_vendors_consumers', 'created_by', "varchar(255) DEFAULT NULL"],
+            ['tbl_vendors_consumers', 'updated_by', "varchar(255) DEFAULT NULL"],
+        ];
+
+        foreach ($column_migrations as [$tbl, $col, $def]) {
+            syncColumnIfMissing($ai_db, $ai_conn, $tbl, $col, $def);
         }
 
         if ($create_res !== false) {
