@@ -87,6 +87,31 @@ function stabilityExpiryDate($baseDate)
     return date('Y-m-d', strtotime($baseDate . ' + 5 years - 1 day'));
 }
 
+function getStabilityFilterWhere()
+{
+    $where = "";
+
+    $search = isset($_GET['search']) ? addslashes(trim($_GET['search'])) : '';
+    if (!empty($search)) {
+        $where .= " AND (company_name LIKE '%$search%' OR phone LIKE '%$search%')";
+    }
+
+    // Must stay in sync with stabilityExpiryDate()
+    $expiry_sql = "DATE_SUB(DATE_ADD(stability_date, INTERVAL 5 YEAR), INTERVAL 1 DAY)";
+
+    $expiry_month = isset($_GET['expiry_month']) ? intval($_GET['expiry_month']) : 0;
+    if ($expiry_month > 0 && $expiry_month <= 12) {
+        $where .= " AND MONTH($expiry_sql) = '$expiry_month'";
+    }
+
+    $expiry_year = isset($_GET['expiry_year']) ? intval($_GET['expiry_year']) : 0;
+    if ($expiry_year > 1900 && $expiry_year < 2100) {
+        $where .= " AND YEAR($expiry_sql) = '$expiry_year'";
+    }
+
+    return $where;
+}
+
 $mode = $_REQUEST['mode'] ?? 'list';
 $id = isset($_REQUEST['id']) ? intval($_REQUEST['id']) : 0;
 $data = null;
@@ -535,11 +560,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'export_excel') {
     require_once 'includes/xlsx_helper.php';
 
     $where = " WHERE 1=1";
-    $search = $_GET['search'] ?? '';
-    if (!empty($search)) {
-        $search_esc = addslashes($search);
-        $where .= " AND (company_name LIKE '%$search_esc%' OR phone LIKE '%$search_esc%')";
-    }
+    $where .= getStabilityFilterWhere();
     $where .= getStabilityBranchWhere();
 
     $sql = "SELECT * FROM $table $where ORDER BY id DESC";
@@ -869,12 +890,16 @@ if ($mode === "delete" && $id) {
 $list_data = [];
 if ($mode === 'list') {
     $where = " WHERE 1=1";
-    $search = $_GET['search'] ?? '';
-    if (!empty($search)) {
-        $where .= " AND (company_name LIKE '%$search%' OR phone LIKE '%$search%')";
-    }
-
+    $where .= getStabilityFilterWhere();
     $where .= getStabilityBranchWhere();
+
+    $filter_params = [];
+    foreach (['search', 'expiry_month', 'expiry_year'] as $fp) {
+        if (isset($_GET[$fp]) && trim($_GET[$fp]) !== '') {
+            $filter_params[$fp] = trim($_GET[$fp]);
+        }
+    }
+    $filter_link = !empty($filter_params) ? htmlspecialchars('&' . http_build_query($filter_params), ENT_QUOTES) : '';
 
     $page = isset($_GET['page']) ? intval($_GET['page']) : 1;
     $limit = 10;
@@ -1055,8 +1080,7 @@ include 'includes/sidebar.php';
                         <i class="ti ti-filter me-2"></i>Filter
                     </button>
                     <?php
-                    $export_search = !empty($_GET['search']) ? urlencode($_GET['search']) : '';
-                    $export_url = "stability_management.php?action=export_excel" . (!empty($export_search) ? "&search=" . $export_search : '');
+                    $export_url = "stability_management.php?action=export_excel" . $filter_link;
                     ?>
                     <a href="<?php echo $export_url; ?>" class="btn btn-soft-success d-flex align-items-center px-3" title="Export to Excel" style="text-transform: capitalize !important; font-weight: 600;">
                         <i class="ti ti-file-spreadsheet me-2"></i>Export
@@ -1073,16 +1097,50 @@ include 'includes/sidebar.php';
             </div>
 
             <!-- Filters Section (Collapsible) -->
-            <div class="collapse mb-4" id="filterCollapse">
+            <?php
+            $sel_expiry_month = isset($_GET['expiry_month']) ? intval($_GET['expiry_month']) : 0;
+            $sel_expiry_year = isset($_GET['expiry_year']) ? intval($_GET['expiry_year']) : 0;
+            $month_names = [1 => 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+            ?>
+            <div class="collapse mb-4 <?php echo !empty($filter_params) ? 'show' : ''; ?>" id="filterCollapse">
                 <div class="card border-0 shadow-sm">
                     <div class="card-body p-3">
-                        <form action="stability_management.php" method="GET" class="row g-3">
+                        <form action="stability_management.php" method="GET" class="row g-3 align-items-end">
                             <input type="hidden" name="mode" value="list">
-                            <div class="col-md-10"><input type="text" name="search" class="form-control"
-                                    value="<?php echo $_GET['search'] ?? ''; ?>"
-                                    placeholder="Search by Company or Phone..."></div>
-                            <div class="col-md-2"><button type="submit"
-                                    class="btn btn-primary w-100 shadow-sm">Filter</button></div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold text-muted">Search Keyword</label>
+                                <input type="text" name="search" class="form-control"
+                                    value="<?php echo htmlspecialchars($_GET['search'] ?? ''); ?>"
+                                    placeholder="Search by Company or Phone...">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small fw-semibold text-muted">Expiry Month</label>
+                                <select name="expiry_month" class="form-select">
+                                    <option value="">All Months</option>
+                                    <?php foreach ($month_names as $m_num => $m_name): ?>
+                                        <option value="<?php echo $m_num; ?>" <?php echo $sel_expiry_month === $m_num ? 'selected' : ''; ?>>
+                                            <?php echo $m_name . ' (' . str_pad($m_num, 2, '0', STR_PAD_LEFT) . ')'; ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small fw-semibold text-muted">Expiry Year</label>
+                                <select name="expiry_year" class="form-select">
+                                    <option value="">All Years</option>
+                                    <?php
+                                    $current_year = intval(date('Y'));
+                                    for ($y = $current_year - 5; $y <= $current_year + 10; $y++) {
+                                        $sel = ($sel_expiry_year === $y) ? 'selected' : '';
+                                        echo "<option value='$y' $sel>$y</option>";
+                                    }
+                                    ?>
+                                </select>
+                            </div>
+                            <div class="col-md-2 d-flex gap-2">
+                                <button type="submit" class="btn btn-primary w-100 shadow-sm"><i class="ti ti-search me-1"></i>Filter</button>
+                                <a href="stability_management.php" class="btn btn-premium-reset w-100" style="border-radius: 5px !important;"><i class="ti ti-refresh me-1"></i>Reset</a>
+                            </div>
                         </form>
                     </div>
                 </div>
@@ -1387,44 +1445,44 @@ include 'includes/sidebar.php';
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
                                     <a class="page-link"
-                                        href="?mode=list&page=<?php echo $page - 1; ?>&search=<?php echo $search; ?>">Previous</a>
+                                        href="?mode=list&page=<?php echo $page - 1; ?><?php echo $filter_link; ?>">Previous</a>
                                 </li>
                                 <?php
                                 if ($total_pages <= 10) {
                                     for ($i = 1; $i <= $total_pages; $i++) {
                                         $active = ($i == $page) ? 'active' : '';
-                                        echo "<li class='page-item $active'><a class='page-link' href='?mode=list&page=$i&search=$search'>$i</a></li>";
+                                        echo "<li class='page-item $active'><a class='page-link' href='?mode=list&page=$i$filter_link'>$i</a></li>";
                                     }
                                 } else {
                                     if ($page < 4) {
                                         for ($i = 1; $i <= 4; $i++) {
                                             $active = ($i == $page) ? 'active' : '';
-                                            echo "<li class='page-item $active'><a class='page-link' href='?mode=list&page=$i&search=$search'>$i</a></li>";
+                                            echo "<li class='page-item $active'><a class='page-link' href='?mode=list&page=$i$filter_link'>$i</a></li>";
                                         }
                                         echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
-                                        echo "<li class='page-item'><a class='page-link' href='?mode=list&page=$total_pages&search=$search'>$total_pages</a></li>";
+                                        echo "<li class='page-item'><a class='page-link' href='?mode=list&page=$total_pages$filter_link'>$total_pages</a></li>";
                                     } elseif ($page >= 4 && $page < $total_pages - 3) {
-                                        echo "<li class='page-item'><a class='page-link' href='?mode=list&page=1&search=$search'>1</a></li>";
+                                        echo "<li class='page-item'><a class='page-link' href='?mode=list&page=1$filter_link'>1</a></li>";
                                         echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
                                         for ($i = $page; $i <= $page + 3; $i++) {
                                             $active = ($i == $page) ? 'active' : '';
-                                            echo "<li class='page-item $active'><a class='page-link' href='?mode=list&page=$i&search=$search'>$i</a></li>";
+                                            echo "<li class='page-item $active'><a class='page-link' href='?mode=list&page=$i$filter_link'>$i</a></li>";
                                         }
                                         echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
-                                        echo "<li class='page-item'><a class='page-link' href='?mode=list&page=$total_pages&search=$search'>$total_pages</a></li>";
+                                        echo "<li class='page-item'><a class='page-link' href='?mode=list&page=$total_pages$filter_link'>$total_pages</a></li>";
                                     } else {
-                                        echo "<li class='page-item'><a class='page-link' href='?mode=list&page=1&search=$search'>1</a></li>";
+                                        echo "<li class='page-item'><a class='page-link' href='?mode=list&page=1$filter_link'>1</a></li>";
                                         echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
                                         for ($i = $total_pages - 4; $i <= $total_pages; $i++) {
                                             $active = ($i == $page) ? 'active' : '';
-                                            echo "<li class='page-item $active'><a class='page-link' href='?mode=list&page=$i&search=$search'>$i</a></li>";
+                                            echo "<li class='page-item $active'><a class='page-link' href='?mode=list&page=$i$filter_link'>$i</a></li>";
                                         }
                                     }
                                 }
                                 ?>
                                 <li class="page-item <?php echo $page >= $total_pages ? 'disabled' : ''; ?>">
                                     <a class="page-link"
-                                        href="?mode=list&page=<?php echo $page + 1; ?>&search=<?php echo $search; ?>">Next</a>
+                                        href="?mode=list&page=<?php echo $page + 1; ?><?php echo $filter_link; ?>">Next</a>
                                 </li>
                             </ul>
                         </nav>
