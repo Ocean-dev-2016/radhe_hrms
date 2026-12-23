@@ -3,7 +3,8 @@ include 'root/config.php';
 $ai_core->aiCheckLogin();
 
 // --- ROLE & USER RESTRICTION HELPER FOR INSURANCE ---
-function getInsuranceBranchWhere($table_alias = 't') {
+function getInsuranceBranchWhere($table_alias = 't')
+{
     global $ai_db;
     $user_type = $_SESSION['user_type'] ?? '';
     if ($user_type === 'admin') {
@@ -120,181 +121,181 @@ if ($mode === 'list' && isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == 1) {
     $redirection_url_ajax = 'insurance.php';
     $today = date('Y-m-d');
     $sr_no = ($page - 1) * $limit + 1;
-    ?>
-        <table class="table table-hover align-middle mb-0" style="font-size:12.2px;">
-            <thead style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
+?>
+    <table class="table table-hover align-middle mb-0" style="font-size:12.2px;">
+        <thead style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
+            <tr>
+                <th class="ps-4 py-3 text-muted fw-bold" style="width:40px;">Sr</th>
+                <th class="py-3 text-muted fw-bold">Insurance Type</th>
+                <th class="py-3 text-muted fw-bold">Vendor Detail</th>
+                <th class="py-3 text-muted fw-bold">Type Details</th>
+                <th class="py-3 text-muted fw-bold">Policy Detail</th>
+                <th class="py-3 text-muted fw-bold">Insurance/Medical</th>
+                <th class="py-3 text-muted fw-bold">Gross Premium</th>
+                <th class="py-3 text-muted fw-bold">Status</th>
+                <th class="py-3 text-muted fw-bold">Document</th>
+                <th class="py-3 text-muted fw-bold text-end pe-4">Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php if (empty($list_data)): ?>
                 <tr>
-                    <th class="ps-4 py-3 text-muted fw-bold" style="width:40px;">Sr</th>
-                    <th class="py-3 text-muted fw-bold">Insurance Type</th>
-                    <th class="py-3 text-muted fw-bold">Vendor Detail</th>
-                    <th class="py-3 text-muted fw-bold">Type Details</th>
-                    <th class="py-3 text-muted fw-bold">Policy Detail</th>
-                    <th class="py-3 text-muted fw-bold">Insurance/Medical</th>
-                    <th class="py-3 text-muted fw-bold">Gross Premium</th>
-                    <th class="py-3 text-muted fw-bold">Status</th>
-                    <th class="py-3 text-muted fw-bold">Document</th>
-                    <th class="py-3 text-muted fw-bold text-end pe-4">Action</th>
+                    <td colspan="10" class="text-center py-5 text-muted">
+                        <i class="ti ti-file-off fs-40 mb-2 d-block"></i>
+                        No policies found.
+                    </td>
                 </tr>
-            </thead>
-            <tbody>
-                <?php if (empty($list_data)): ?>
+            <?php else: ?>
+                <?php foreach ($list_data as $row):
+                    $t = strtolower($row->insurance_type ?? '');
+                    $tc = $type_colors[$t] ?? ['bg' => '#f5f5f5', 'color' => '#555', 'label' => ucfirst($t)];
+
+                    $ps_label = '—';
+                    $ps_class = 'bg-light text-muted';
+                    if (!empty($row->start_date) && !empty($row->end_date)) {
+                        if ($today < $row->start_date) {
+                            $ps_label = 'Pending';
+                            $ps_class = 'bg-soft-info text-info';
+                        } elseif ($today >= $row->start_date && $today <= $row->end_date) {
+                            $ps_label = 'Running';
+                            $ps_class = 'bg-soft-success text-success';
+                        } else {
+                            $ps_label = 'Close';
+                            $ps_class = 'bg-soft-danger text-danger';
+                        }
+                    }
+                    $start_disp = (!empty($row->start_date) && $row->start_date != '0000-00-00') ? date('d M, Y', strtotime($row->start_date)) : '—';
+                    $end_disp   = (!empty($row->end_date) && $row->end_date != '0000-00-00') ? date('d M, Y', strtotime($row->end_date)) : '—';
+                    $can_edit   = $ai_core->aiCheckPermission('insurance', 'edit');
+                    $can_delete = $ai_core->aiCheckPermission('insurance', 'delete');
+                ?>
                     <tr>
-                        <td colspan="10" class="text-center py-5 text-muted">
-                            <i class="ti ti-file-off fs-40 mb-2 d-block"></i>
-                            No policies found.
+                        <td class="ps-4 py-3 text-muted fw-bold"><?php echo $sr_no++; ?></td>
+                        <td>
+                            <span class="badge fw-bold px-2 py-1 rounded" style="background:<?php echo $tc['bg']; ?>;color:<?php echo $tc['color']; ?>;font-size:11px;">
+                                <?php echo htmlspecialchars($tc['label']); ?>
+                            </span>
+                        </td>
+                        <td>
+                            <div class="fw-bold text-dark mb-1"><?php echo htmlspecialchars($row->client_name ?: '—'); ?></div>
+                            <?php if (!empty($row->email)): ?>
+                                <div class="text-muted small"><i class="ti ti-mail me-1"></i><?php echo htmlspecialchars($row->email); ?></div>
+                            <?php endif; ?>
+                            <?php if (!empty($row->mobile)): ?>
+                                <div class="text-muted small"><i class="ti ti-phone me-1"></i><?php echo htmlspecialchars($row->mobile); ?></div>
+                            <?php endif; ?>
+                            <?php if (!empty($row->gst_no)): ?>
+                                <div class="text-muted small"><i class="ti ti-file-invoice me-1"></i><?php echo htmlspecialchars($row->gst_no); ?></div>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <div class="fw-semibold small"><?php echo htmlspecialchars($row->business_type ?: '—'); ?></div>
+                            <div class="text-muted small"><?php echo htmlspecialchars($row->customer_type ?: '—'); ?></div>
+                        </td>
+                        <td>
+                            <?php if (!empty($row->policy_no)): ?>
+                                <div class="fw-bold text-dark mb-1">
+                                    <i class="ti ti-hash me-1 text-muted"></i><?php echo htmlspecialchars($row->policy_no); ?>
+                                </div>
+                            <?php endif; ?>
+                            <div class="text-muted small"><i class="ti ti-calendar me-1"></i><?php echo $start_disp; ?></div>
+                            <div class="text-muted small"><i class="ti ti-calendar me-1"></i><?php echo $end_disp; ?></div>
+                        </td>
+                        <td>
+                            <div class="fw-bold text-dark mb-1">
+                                <?php echo htmlspecialchars($row->ic_name ?? ($row->insurance_company ?: '—')); ?>
+                            </div>
+                            <?php if ($row->mc_name): ?>
+                                <div class="badge bg-soft-primary text-primary border-0 fw-normal"
+                                    style="font-size:10px;"><?php echo htmlspecialchars($row->mc_name); ?></div>
+                            <?php endif; ?>
+                        </td>
+                        <td>
+                            <span class="fw-bold text-dark" style="font-size:14px;">₹<?php echo number_format($row->gross_premium, 2); ?></span>
+                        </td>
+                        <td>
+                            <span class="badge rounded-pill <?php echo $ps_class; ?> px-3 py-2 fw-bold"
+                                style="font-size:10px; letter-spacing:0.5px;">
+                                <?php echo strtoupper($ps_label); ?>
+                            </span>
+                        </td>
+                        <td>
+                            <?php if (!empty($row->policy_doc)): ?>
+                                <a href="uploads/insurance/<?php echo htmlspecialchars($row->policy_doc); ?>" target="_blank"
+                                    class="btn btn-soft-primary btn-sm rounded-circle shadow-none" title="View Document">
+                                    <i class="ti ti-file-text fs-18"></i>
+                                </a>
+                            <?php else: ?>
+                                <span class="text-muted small">—</span>
+                            <?php endif; ?>
+                        </td>
+                        <td class="text-end pe-4">
+                            <div class="d-flex justify-content-end gap-1">
+                                <?php if ($can_edit): ?>
+                                    <a href="insurance.php?mode=edit&id=<?php echo $row->id; ?>" class="btn btn-soft-primary btn-sm rounded-circle shadow-none" title="Edit">
+                                        <i class="ti ti-edit fs-16"></i>
+                                    </a>
+                                <?php endif; ?>
+                                <?php if ($can_delete): ?>
+                                    <a href="insurance.php?mode=delete&id=<?php echo $row->id; ?>" onclick="return confirm('Delete this policy?')" class="btn btn-soft-danger btn-sm rounded-circle shadow-none" title="Delete">
+                                        <i class="ti ti-trash fs-16"></i>
+                                    </a>
+                                <?php endif; ?>
+                            </div>
                         </td>
                     </tr>
-                <?php else: ?>
-                    <?php foreach ($list_data as $row):
-                        $t = strtolower($row->insurance_type ?? '');
-                        $tc = $type_colors[$t] ?? ['bg' => '#f5f5f5', 'color' => '#555', 'label' => ucfirst($t)];
-
-                        $ps_label = '—';
-                        $ps_class = 'bg-light text-muted';
-                        if (!empty($row->start_date) && !empty($row->end_date)) {
-                            if ($today < $row->start_date) {
-                                $ps_label = 'Pending';
-                                $ps_class = 'bg-soft-info text-info';
-                            } elseif ($today >= $row->start_date && $today <= $row->end_date) {
-                                $ps_label = 'Running';
-                                $ps_class = 'bg-soft-success text-success';
-                            } else {
-                                $ps_label = 'Close';
-                                $ps_class = 'bg-soft-danger text-danger';
-                            }
+                <?php endforeach; ?>
+            <?php endif; ?>
+        </tbody>
+    </table>
+    <?php if ($total_records > $limit): ?>
+        <div class="d-flex justify-content-between align-items-center px-4 py-3 border-top bg-light">
+            <small class="text-muted"><?php echo $total_records; ?> records found</small>
+            <nav>
+                <ul class="pagination pagination-sm justify-content-end mb-0">
+                    <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
+                        <a class="page-link ajax-page" href="#" data-page="<?php echo $page - 1; ?>">Previous</a>
+                    </li>
+                    <?php
+                    if ($total_pages <= 10) {
+                        for ($i = 1; $i <= $total_pages; $i++) {
+                            $active = ($i == $page) ? 'active' : '';
+                            echo "<li class='page-item $active'><a class='page-link ajax-page' href='#' data-page='$i'>$i</a></li>";
                         }
-                        $start_disp = (!empty($row->start_date) && $row->start_date != '0000-00-00') ? date('d M, Y', strtotime($row->start_date)) : '—';
-                        $end_disp   = (!empty($row->end_date) && $row->end_date != '0000-00-00') ? date('d M, Y', strtotime($row->end_date)) : '—';
-                        $can_edit   = $ai_core->aiCheckPermission('insurance', 'edit');
-                        $can_delete = $ai_core->aiCheckPermission('insurance', 'delete');
-                    ?>
-                        <tr>
-                            <td class="ps-4 py-3 text-muted fw-bold"><?php echo $sr_no++; ?></td>
-                            <td>
-                                <span class="badge fw-bold px-2 py-1 rounded" style="background:<?php echo $tc['bg']; ?>;color:<?php echo $tc['color']; ?>;font-size:11px;">
-                                    <?php echo htmlspecialchars($tc['label']); ?>
-                                </span>
-                            </td>
-                            <td>
-                                <div class="fw-bold text-dark mb-1"><?php echo htmlspecialchars($row->client_name ?: '—'); ?></div>
-                                <?php if (!empty($row->email)): ?>
-                                    <div class="text-muted small"><i class="ti ti-mail me-1"></i><?php echo htmlspecialchars($row->email); ?></div>
-                                <?php endif; ?>
-                                <?php if (!empty($row->mobile)): ?>
-                                    <div class="text-muted small"><i class="ti ti-phone me-1"></i><?php echo htmlspecialchars($row->mobile); ?></div>
-                                <?php endif; ?>
-                                <?php if (!empty($row->gst_no)): ?>
-                                    <div class="text-muted small"><i class="ti ti-file-invoice me-1"></i><?php echo htmlspecialchars($row->gst_no); ?></div>
-                                <?php endif; ?>
-                            </td>
-                            <td>
-                                <div class="fw-semibold small"><?php echo htmlspecialchars($row->business_type ?: '—'); ?></div>
-                                <div class="text-muted small"><?php echo htmlspecialchars($row->customer_type ?: '—'); ?></div>
-                            </td>
-                            <td>
-                                <?php if (!empty($row->policy_no)): ?>
-                                    <div class="fw-bold text-dark mb-1">
-                                        <i class="ti ti-hash me-1 text-muted"></i><?php echo htmlspecialchars($row->policy_no); ?>
-                                    </div>
-                                <?php endif; ?>
-                                <div class="text-muted small"><i class="ti ti-calendar me-1"></i><?php echo $start_disp; ?></div>
-                                <div class="text-muted small"><i class="ti ti-calendar me-1"></i><?php echo $end_disp; ?></div>
-                            </td>
-                            <td>
-                                <div class="fw-bold text-dark mb-1">
-                                    <?php echo htmlspecialchars($row->ic_name ?? ($row->insurance_company ?: '—')); ?>
-                                </div>
-                                <?php if ($row->mc_name): ?>
-                                    <div class="badge bg-soft-primary text-primary border-0 fw-normal"
-                                        style="font-size:10px;"><?php echo htmlspecialchars($row->mc_name); ?></div>
-                                <?php endif; ?>
-                            </td>
-                            <td>
-                                <span class="fw-bold text-dark" style="font-size:14px;">₹<?php echo number_format($row->gross_premium, 2); ?></span>
-                            </td>
-                            <td>
-                                <span class="badge rounded-pill <?php echo $ps_class; ?> px-3 py-2 fw-bold"
-                                    style="font-size:10px; letter-spacing:0.5px;">
-                                    <?php echo strtoupper($ps_label); ?>
-                                </span>
-                            </td>
-                            <td>
-                                <?php if (!empty($row->policy_doc)): ?>
-                                    <a href="uploads/insurance/<?php echo htmlspecialchars($row->policy_doc); ?>" target="_blank"
-                                        class="btn btn-soft-primary btn-sm rounded-circle shadow-none" title="View Document">
-                                        <i class="ti ti-file-text fs-18"></i>
-                                    </a>
-                                <?php else: ?>
-                                    <span class="text-muted small">—</span>
-                                <?php endif; ?>
-                            </td>
-                            <td class="text-end pe-4">
-                                <div class="d-flex justify-content-end gap-1">
-                                    <?php if ($can_edit): ?>
-                                        <a href="insurance.php?mode=edit&id=<?php echo $row->id; ?>" class="btn btn-soft-primary btn-sm rounded-circle shadow-none" title="Edit">
-                                            <i class="ti ti-edit fs-16"></i>
-                                        </a>
-                                    <?php endif; ?>
-                                    <?php if ($can_delete): ?>
-                                        <a href="insurance.php?mode=delete&id=<?php echo $row->id; ?>" onclick="return confirm('Delete this policy?')" class="btn btn-soft-danger btn-sm rounded-circle shadow-none" title="Delete">
-                                            <i class="ti ti-trash fs-16"></i>
-                                        </a>
-                                    <?php endif; ?>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                <?php endif; ?>
-            </tbody>
-        </table>
-        <?php if ($total_records > $limit): ?>
-            <div class="d-flex justify-content-between align-items-center px-4 py-3 border-top bg-light">
-                <small class="text-muted"><?php echo $total_records; ?> records found</small>
-                <nav>
-                    <ul class="pagination pagination-sm justify-content-end mb-0">
-                        <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
-                            <a class="page-link ajax-page" href="#" data-page="<?php echo $page - 1; ?>">Previous</a>
-                        </li>
-                        <?php
-                        if ($total_pages <= 10) {
-                            for ($i = 1; $i <= $total_pages; $i++) {
+                    } else {
+                        if ($page < 4) {
+                            for ($i = 1; $i <= 4; $i++) {
                                 $active = ($i == $page) ? 'active' : '';
                                 echo "<li class='page-item $active'><a class='page-link ajax-page' href='#' data-page='$i'>$i</a></li>";
                             }
+                            echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
+                            echo "<li class='page-item'><a class='page-link ajax-page' href='#' data-page='$total_pages'>$total_pages</a></li>";
+                        } elseif ($page >= 4 && $page < $total_pages - 3) {
+                            echo "<li class='page-item'><a class='page-link ajax-page' href='#' data-page='1'>1</a></li>";
+                            echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
+                            for ($i = $page; $i <= $page + 3; $i++) {
+                                $active = ($i == $page) ? 'active' : '';
+                                echo "<li class='page-item $active'><a class='page-link ajax-page' href='#' data-page='$i'>$i</a></li>";
+                            }
+                            echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
+                            echo "<li class='page-item'><a class='page-link ajax-page' href='#' data-page='$total_pages'>$total_pages</a></li>";
                         } else {
-                            if ($page < 4) {
-                                for ($i = 1; $i <= 4; $i++) {
-                                    $active = ($i == $page) ? 'active' : '';
-                                    echo "<li class='page-item $active'><a class='page-link ajax-page' href='#' data-page='$i'>$i</a></li>";
-                                }
-                                echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
-                                echo "<li class='page-item'><a class='page-link ajax-page' href='#' data-page='$total_pages'>$total_pages</a></li>";
-                            } elseif ($page >= 4 && $page < $total_pages - 3) {
-                                echo "<li class='page-item'><a class='page-link ajax-page' href='#' data-page='1'>1</a></li>";
-                                echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
-                                for ($i = $page; $i <= $page + 3; $i++) {
-                                    $active = ($i == $page) ? 'active' : '';
-                                    echo "<li class='page-item $active'><a class='page-link ajax-page' href='#' data-page='$i'>$i</a></li>";
-                                }
-                                echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
-                                echo "<li class='page-item'><a class='page-link ajax-page' href='#' data-page='$total_pages'>$total_pages</a></li>";
-                            } else {
-                                echo "<li class='page-item'><a class='page-link ajax-page' href='#' data-page='1'>1</a></li>";
-                                echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
-                                for ($i = $total_pages - 4; $i <= $total_pages; $i++) {
-                                    $active = ($i == $page) ? 'active' : '';
-                                    echo "<li class='page-item $active'><a class='page-link ajax-page' href='#' data-page='$i'>$i</a></li>";
-                                }
+                            echo "<li class='page-item'><a class='page-link ajax-page' href='#' data-page='1'>1</a></li>";
+                            echo "<li class='page-item disabled'><span class='page-link'>...</span></li>";
+                            for ($i = $total_pages - 4; $i <= $total_pages; $i++) {
+                                $active = ($i == $page) ? 'active' : '';
+                                echo "<li class='page-item $active'><a class='page-link ajax-page' href='#' data-page='$i'>$i</a></li>";
                             }
                         }
-                        ?>
-                        <li class="page-item <?php echo $page >= $total_pages ? 'disabled' : ''; ?>">
-                            <a class="page-link ajax-page" href="#" data-page="<?php echo $page + 1; ?>">Next</a>
-                        </li>
-                    </ul>
-                </nav>
-            </div>
-        <?php endif; ?>
+                    }
+                    ?>
+                    <li class="page-item <?php echo $page >= $total_pages ? 'disabled' : ''; ?>">
+                        <a class="page-link ajax-page" href="#" data-page="<?php echo $page + 1; ?>">Next</a>
+                    </li>
+                </ul>
+            </nav>
+        </div>
+    <?php endif; ?>
     <?php
     $html = ob_get_clean();
     header('Content-Type: application/json');
@@ -418,315 +419,315 @@ if (isset($_POST['btn_import'])) {
                     $header_map[$column_key] = $index;
                 }
             }
-        $has_client_combined_column = isset($header_map[$normalize_col('Company / Consumer')]) || isset($header_map[$normalize_col('Company/Consumer')]);
-        $has_company_column = isset($header_map[$normalize_col('Company')]) || isset($header_map[$normalize_col('Company Name')]);
-        $has_company_id_column = isset($header_map[$normalize_col('company_id')]) || isset($header_map[$normalize_col('Company ID')]);
-        $has_consumer_id_column = isset($header_map[$normalize_col('consumer_id')]) || isset($header_map[$normalize_col('Consumer ID')]);
+            $has_client_combined_column = isset($header_map[$normalize_col('Company / Consumer')]) || isset($header_map[$normalize_col('Company/Consumer')]);
+            $has_company_column = isset($header_map[$normalize_col('Company')]) || isset($header_map[$normalize_col('Company Name')]);
+            $has_company_id_column = isset($header_map[$normalize_col('company_id')]) || isset($header_map[$normalize_col('Company ID')]);
+            $has_consumer_id_column = isset($header_map[$normalize_col('consumer_id')]) || isset($header_map[$normalize_col('Consumer ID')]);
 
-        $count = 0;
-        $import_aliases = [
-            'insurance_type' => ['Insurance Type'],
-            'client_combined' => ['Company / Consumer', 'Company/Consumer'],
-            'company_only' => ['Company', 'Company Name'],
-            'business_type' => ['Business Type'],
-            'customer_type' => ['Customer Type'],
-            'policy_no' => ['Policy Number'],
-            'proposer_name' => ['Proposer Name'],
-            'email' => ['Email Address'],
-            'mobile' => ['Mobile Number'],
-            'start_date' => ['Policy Start Date'],
-            'end_date' => ['Policy End Date'],
-            'plan_name' => ['Plan Name'],
-            'medical_cover' => ['Medical Cover'],
-            'total_sum_insured' => ['Total Sum Insured'],
-            'gst_no' => ['GST Number'],
-            'pan_no' => ['PAN Number'],
-            'net_premium' => ['Net Premium'],
-            'gross_premium' => ['Gross Premium (inc. 18% GST)', 'Gross Premium'],
-            'insurance_company' => ['Insurance Company'],
-            'policy_doc' => ['Policy Document'],
-            'remarks' => ['Remarks'],
-            'status' => ['Status'],
-            'organisation_name' => ['Organisation / Policy Holder Name', 'Organisation/Policy Holder Name'],
-            'subproduct_id' => ['Sub product'],
-            'segment_id' => ['Segment'],
-            'vehicle_no' => ['Vehicle Number'],
-            'mfg_company' => ['Manufacturer Company Name'],
-            'model_name' => ['Model Name'],
-            'mfg_year' => ['Manufacturer Year'],
-            'idv' => ['IDV'],
-            'issue_date' => ['Issue Date'],
-            'dob' => ['DOB'],
-            'premium_term' => ['Premium Terms'],
-            'payment_term' => ['Premium Payment Terms'],
-            'payment_mode' => ['Payment Mode']
-        ];
+            $count = 0;
+            $import_aliases = [
+                'insurance_type' => ['Insurance Type'],
+                'client_combined' => ['Company / Consumer', 'Company/Consumer'],
+                'company_only' => ['Company', 'Company Name'],
+                'business_type' => ['Business Type'],
+                'customer_type' => ['Customer Type'],
+                'policy_no' => ['Policy Number'],
+                'proposer_name' => ['Proposer Name'],
+                'email' => ['Email Address'],
+                'mobile' => ['Mobile Number'],
+                'start_date' => ['Policy Start Date'],
+                'end_date' => ['Policy End Date'],
+                'plan_name' => ['Plan Name'],
+                'medical_cover' => ['Medical Cover'],
+                'total_sum_insured' => ['Total Sum Insured'],
+                'gst_no' => ['GST Number'],
+                'pan_no' => ['PAN Number'],
+                'net_premium' => ['Net Premium'],
+                'gross_premium' => ['Gross Premium (inc. 18% GST)', 'Gross Premium'],
+                'insurance_company' => ['Insurance Company'],
+                'policy_doc' => ['Policy Document'],
+                'remarks' => ['Remarks'],
+                'status' => ['Status'],
+                'organisation_name' => ['Organisation / Policy Holder Name', 'Organisation/Policy Holder Name'],
+                'subproduct_id' => ['Sub product'],
+                'segment_id' => ['Segment'],
+                'vehicle_no' => ['Vehicle Number'],
+                'mfg_company' => ['Manufacturer Company Name'],
+                'model_name' => ['Model Name'],
+                'mfg_year' => ['Manufacturer Year'],
+                'idv' => ['IDV'],
+                'issue_date' => ['Issue Date'],
+                'dob' => ['DOB'],
+                'premium_term' => ['Premium Terms'],
+                'payment_term' => ['Premium Payment Terms'],
+                'payment_mode' => ['Payment Mode']
+            ];
 
-        $get_col = function ($row, $key, $default = '') use ($header_map, $normalize_col, $import_aliases) {
-            $alias_keys = $import_aliases[$key] ?? [];
-            // For import fields users usually provide by label, prefer label columns first.
-            if (in_array($key, ['company_only', 'client_combined', 'insurance_company', 'subproduct_id', 'segment_id', 'medical_cover'], true)) {
-                $try_keys = array_merge($alias_keys, [$key]);
-            } else {
-                $try_keys = array_merge([$key], $alias_keys);
-            }
-            foreach ($try_keys as $k) {
-                $normalized_key = $normalize_col($k);
-                if (!isset($header_map[$normalized_key])) {
+            $get_col = function ($row, $key, $default = '') use ($header_map, $normalize_col, $import_aliases) {
+                $alias_keys = $import_aliases[$key] ?? [];
+                // For import fields users usually provide by label, prefer label columns first.
+                if (in_array($key, ['company_only', 'client_combined', 'insurance_company', 'subproduct_id', 'segment_id', 'medical_cover'], true)) {
+                    $try_keys = array_merge($alias_keys, [$key]);
+                } else {
+                    $try_keys = array_merge([$key], $alias_keys);
+                }
+                foreach ($try_keys as $k) {
+                    $normalized_key = $normalize_col($k);
+                    if (!isset($header_map[$normalized_key])) {
+                        continue;
+                    }
+                    $value = trim((string) ($row[$header_map[$normalized_key]] ?? ''));
+                    if ($value !== '') {
+                        return $value;
+                    }
+                }
+                return $default;
+            };
+
+            $to_key = function ($v) {
+                return strtolower(trim((string) $v));
+            };
+
+            $companies = $ai_db->aiGetQueryObj("SELECT id, name, company_name FROM tbl_vendors_companies");
+            $consumers = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_vendors_consumers");
+            $medical_covers = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_medical_covers");
+            $insurance_companies = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_insurance_companies");
+            $subproducts = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_subproducts");
+            $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments");
+
+            $build_index = function ($rows) use ($to_key) {
+                $by_id = [];
+                $by_name = [];
+                if (!is_array($rows)) {
+                    return [$by_id, $by_name];
+                }
+                foreach ($rows as $r) {
+                    $id = intval($r->id ?? 0);
+                    $name = trim((string) ($r->name ?? ''));
+                    $alt_name = trim((string) ($r->company_name ?? ''));
+                    if ($id > 0) {
+                        $by_id[$id] = true;
+                    }
+                    if ($name !== '') {
+                        $by_name[$to_key($name)] = $id;
+                    }
+                    if ($alt_name !== '') {
+                        $by_name[$to_key($alt_name)] = $id;
+                    }
+                }
+                return [$by_id, $by_name];
+            };
+
+            [$company_ids, $company_names] = $build_index($companies);
+            [$consumer_ids, $consumer_names] = $build_index($consumers);
+            [$medical_ids, $medical_names] = $build_index($medical_covers);
+            [$ins_company_ids, $ins_company_names] = $build_index($insurance_companies);
+            [$subproduct_ids, $subproduct_names] = $build_index($subproducts);
+            [$segment_ids, $segment_names] = $build_index($segments);
+
+            $resolve_lookup_id = function ($raw_value, $id_index, $name_index, $field_label, &$row_errors) use ($to_key) {
+                $value = trim((string) $raw_value);
+                if ($value === '') {
+                    return 0;
+                }
+
+                if (ctype_digit($value)) {
+                    $id = intval($value);
+                    return ($id > 0 && isset($id_index[$id])) ? $id : 0;
+                }
+
+                $name_key = $to_key($value);
+                if (isset($name_index[$name_key]) && intval($name_index[$name_key]) > 0) {
+                    return intval($name_index[$name_key]);
+                }
+
+                return 0;
+            };
+            $resolve_lookup_id_or_create = function ($raw_value, &$id_index, &$name_index, $field_label, $table_name, &$row_errors) use ($to_key, $ai_db) {
+                $value = trim((string) $raw_value);
+                if ($value === '') {
+                    return 0;
+                }
+
+                if (ctype_digit($value)) {
+                    $id = intval($value);
+                    return ($id > 0 && isset($id_index[$id])) ? $id : 0;
+                }
+
+                $name_key = $to_key($value);
+                if (isset($name_index[$name_key]) && intval($name_index[$name_key]) > 0) {
+                    return intval($name_index[$name_key]);
+                }
+                return 0;
+            };
+            $resolve_company_lookup_id = function ($raw_value, $field_label, &$row_errors) use ($to_key, $ai_db, &$company_ids, &$company_names) {
+                $value = trim((string) $raw_value);
+                if ($value === '') {
+                    return 0;
+                }
+
+                if (ctype_digit($value)) {
+                    $id = intval($value);
+                    return ($id > 0 && isset($company_ids[$id])) ? $id : 0;
+                }
+
+                $name_key = $to_key($value);
+                if (isset($company_names[$name_key]) && intval($company_names[$name_key]) > 0) {
+                    return intval($company_names[$name_key]);
+                }
+
+                return 0;
+            };
+
+            $errors = [];
+            $row_no = 1;
+            foreach ($rows as $data_row) {
+                $row_no++;
+                if (empty(array_filter($data_row, fn($v) => trim((string) $v) !== ''))) {
                     continue;
                 }
-                $value = trim((string) ($row[$header_map[$normalized_key]] ?? ''));
-                if ($value !== '') {
-                    return $value;
+
+                $row_errors = [];
+                $row_type_raw = strtoupper(trim((string) $get_col($data_row, 'insurance_type', '')));
+                if ($row_type_raw === '') {
+                    $row_type_raw = $import_type_default;
                 }
-            }
-            return $default;
-        };
-
-        $to_key = function ($v) {
-            return strtolower(trim((string) $v));
-        };
-
-        $companies = $ai_db->aiGetQueryObj("SELECT id, name, company_name FROM tbl_vendors_companies");
-        $consumers = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_vendors_consumers");
-        $medical_covers = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_medical_covers");
-        $insurance_companies = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_insurance_companies");
-        $subproducts = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_subproducts");
-        $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments");
-
-        $build_index = function ($rows) use ($to_key) {
-            $by_id = [];
-            $by_name = [];
-            if (!is_array($rows)) {
-                return [$by_id, $by_name];
-            }
-            foreach ($rows as $r) {
-                $id = intval($r->id ?? 0);
-                $name = trim((string) ($r->name ?? ''));
-                $alt_name = trim((string) ($r->company_name ?? ''));
-                if ($id > 0) {
-                    $by_id[$id] = true;
+                if (!in_array($row_type_raw, $allowed_import_types, true)) {
+                    $row_errors[] = "Insurance Type: invalid value '$row_type_raw'";
                 }
-                if ($name !== '') {
-                    $by_name[$to_key($name)] = $id;
+                if ($row_type_raw !== $import_type_default) {
+                    $row_errors[] = "Insurance Type mismatch: selected '$import_type_default' but row has '$row_type_raw'";
                 }
-                if ($alt_name !== '') {
-                    $by_name[$to_key($alt_name)] = $id;
+                $insurance_type = addslashes($row_type_raw);
+
+                $company_type = strtolower(trim($get_col($data_row, 'company_type', 'company')));
+                if (!in_array($company_type, ['company', 'consumer'])) {
+                    $company_type = 'company';
                 }
-            }
-            return [$by_id, $by_name];
-        };
+                // Resolve raw ID fields only if no form-style client fields are provided.
+                // This avoids false validation errors when CSV has extra legacy columns.
+                $company_id_raw = trim((string) $get_col($data_row, 'company_id', ''));
+                $consumer_id_raw = trim((string) $get_col($data_row, 'consumer_id', ''));
+                $company_id = 0;
+                $consumer_id = 0;
 
-        [$company_ids, $company_names] = $build_index($companies);
-        [$consumer_ids, $consumer_names] = $build_index($consumers);
-        [$medical_ids, $medical_names] = $build_index($medical_covers);
-        [$ins_company_ids, $ins_company_names] = $build_index($insurance_companies);
-        [$subproduct_ids, $subproduct_names] = $build_index($subproducts);
-        [$segment_ids, $segment_names] = $build_index($segments);
-
-        $resolve_lookup_id = function ($raw_value, $id_index, $name_index, $field_label, &$row_errors) use ($to_key) {
-            $value = trim((string) $raw_value);
-            if ($value === '') {
-                return 0;
-            }
-
-            if (ctype_digit($value)) {
-                $id = intval($value);
-                return ($id > 0 && isset($id_index[$id])) ? $id : 0;
-            }
-
-            $name_key = $to_key($value);
-            if (isset($name_index[$name_key]) && intval($name_index[$name_key]) > 0) {
-                return intval($name_index[$name_key]);
-            }
-
-            return 0;
-        };
-        $resolve_lookup_id_or_create = function ($raw_value, &$id_index, &$name_index, $field_label, $table_name, &$row_errors) use ($to_key, $ai_db) {
-            $value = trim((string) $raw_value);
-            if ($value === '') {
-                return 0;
-            }
-
-            if (ctype_digit($value)) {
-                $id = intval($value);
-                return ($id > 0 && isset($id_index[$id])) ? $id : 0;
-            }
-
-            $name_key = $to_key($value);
-            if (isset($name_index[$name_key]) && intval($name_index[$name_key]) > 0) {
-                return intval($name_index[$name_key]);
-            }
-            return 0;
-        };
-        $resolve_company_lookup_id = function ($raw_value, $field_label, &$row_errors) use ($to_key, $ai_db, &$company_ids, &$company_names) {
-            $value = trim((string) $raw_value);
-            if ($value === '') {
-                return 0;
-            }
-
-            if (ctype_digit($value)) {
-                $id = intval($value);
-                return ($id > 0 && isset($company_ids[$id])) ? $id : 0;
-            }
-
-            $name_key = $to_key($value);
-            if (isset($company_names[$name_key]) && intval($company_names[$name_key]) > 0) {
-                return intval($company_names[$name_key]);
-            }
-
-            return 0;
-        };
-
-        $errors = [];
-        $row_no = 1;
-        foreach ($rows as $data_row) {
-            $row_no++;
-            if (empty(array_filter($data_row, fn($v) => trim((string) $v) !== ''))) {
-                continue;
-            }
-
-            $row_errors = [];
-            $row_type_raw = strtoupper(trim((string) $get_col($data_row, 'insurance_type', '')));
-            if ($row_type_raw === '') {
-                $row_type_raw = $import_type_default;
-            }
-            if (!in_array($row_type_raw, $allowed_import_types, true)) {
-                $row_errors[] = "Insurance Type: invalid value '$row_type_raw'";
-            }
-            if ($row_type_raw !== $import_type_default) {
-                $row_errors[] = "Insurance Type mismatch: selected '$import_type_default' but row has '$row_type_raw'";
-            }
-            $insurance_type = addslashes($row_type_raw);
-
-            $company_type = strtolower(trim($get_col($data_row, 'company_type', 'company')));
-            if (!in_array($company_type, ['company', 'consumer'])) {
-                $company_type = 'company';
-            }
-            // Resolve raw ID fields only if no form-style client fields are provided.
-            // This avoids false validation errors when CSV has extra legacy columns.
-            $company_id_raw = trim((string) $get_col($data_row, 'company_id', ''));
-            $consumer_id_raw = trim((string) $get_col($data_row, 'consumer_id', ''));
-            $company_id = 0;
-            $consumer_id = 0;
-
-            // Support form-style import fields
-            $client_combined = trim((string) $get_col($data_row, 'client_combined', ''));
-            if ($client_combined !== '') {
-                if (strpos($client_combined, '|') !== false) {
-                    $parts = explode('|', $client_combined, 2);
-                    $cc_type = strtolower(trim((string) ($parts[0] ?? '')));
-                    $cc_value = trim((string) ($parts[1] ?? ''));
-                    if (in_array($cc_type, ['company', 'consumer'])) {
-                        if ($cc_type === 'company') {
-                            $company_type = 'company';
-                            $company_id = $resolve_company_lookup_id($cc_value, 'Company / Consumer', $row_errors);
-                            $consumer_id = 0;
+                // Support form-style import fields
+                $client_combined = trim((string) $get_col($data_row, 'client_combined', ''));
+                if ($client_combined !== '') {
+                    if (strpos($client_combined, '|') !== false) {
+                        $parts = explode('|', $client_combined, 2);
+                        $cc_type = strtolower(trim((string) ($parts[0] ?? '')));
+                        $cc_value = trim((string) ($parts[1] ?? ''));
+                        if (in_array($cc_type, ['company', 'consumer'])) {
+                            if ($cc_type === 'company') {
+                                $company_type = 'company';
+                                $company_id = $resolve_company_lookup_id($cc_value, 'Company / Consumer', $row_errors);
+                                $consumer_id = 0;
+                            } else {
+                                $company_type = 'consumer';
+                                $consumer_id = $resolve_lookup_id($cc_value, $consumer_ids, $consumer_names, 'Company / Consumer', $row_errors);
+                                $company_id = 0;
+                            }
                         } else {
-                            $company_type = 'consumer';
-                            $consumer_id = $resolve_lookup_id($cc_value, $consumer_ids, $consumer_names, 'Company / Consumer', $row_errors);
                             $company_id = 0;
+                            $consumer_id = 0;
                         }
                     } else {
-                        $company_id = 0;
-                        $consumer_id = 0;
-                    }
-                } else {
-                    // Name only: infer type from master tables
-                    $key = $to_key($client_combined);
-                    $match_company = $company_names[$key] ?? 0;
-                    $match_consumer = $consumer_names[$key] ?? 0;
-                    if ($match_company && $match_consumer) {
-                        $company_type = 'company';
-                        $company_id = intval($match_company);
-                        $consumer_id = 0;
-                    } elseif ($match_company) {
-                        $company_type = 'company';
-                        $company_id = intval($match_company);
-                        $consumer_id = 0;
-                    } elseif ($match_consumer) {
-                        $company_type = 'consumer';
-                        $consumer_id = intval($match_consumer);
-                        $company_id = 0;
-                    } else {
-                        $company_id = 0;
-                        $consumer_id = 0;
+                        // Name only: infer type from master tables
+                        $key = $to_key($client_combined);
+                        $match_company = $company_names[$key] ?? 0;
+                        $match_consumer = $consumer_names[$key] ?? 0;
+                        if ($match_company && $match_consumer) {
+                            $company_type = 'company';
+                            $company_id = intval($match_company);
+                            $consumer_id = 0;
+                        } elseif ($match_company) {
+                            $company_type = 'company';
+                            $company_id = intval($match_company);
+                            $consumer_id = 0;
+                        } elseif ($match_consumer) {
+                            $company_type = 'consumer';
+                            $consumer_id = intval($match_consumer);
+                            $company_id = 0;
+                        } else {
+                            $company_id = 0;
+                            $consumer_id = 0;
+                        }
                     }
                 }
-            }
 
-            $company_only_raw = trim((string) $get_col($data_row, 'company_only', ''));
-            $company_only = $resolve_company_lookup_id($company_only_raw, 'Company', $row_errors);
-            if ($company_only > 0) {
-                $company_type = 'company';
-                $company_id = $company_only;
-                $consumer_id = 0;
-            }
-            if (
-                $company_id <= 0
-                && $consumer_id <= 0
-                && !$has_client_combined_column
-                && !$has_company_column
-                && ($has_company_id_column || $has_consumer_id_column)
-            ) {
-                $company_id = $resolve_company_lookup_id($company_id_raw, 'Company', $row_errors);
-                $consumer_id = $resolve_lookup_id($consumer_id_raw, $consumer_ids, $consumer_names, 'Consumer', $row_errors);
-            }
-            $business_type = addslashes(normalizeInsuranceChoice($get_col($data_row, 'business_type', ''), ['Fresh/New', 'Renewal/Rollover', 'Endorsement']));
-            $customer_type = addslashes(normalizeInsuranceChoice($get_col($data_row, 'customer_type', ''), ['Individual', 'Organisation']));
-            $subproduct_id = $resolve_lookup_id_or_create($get_col($data_row, 'subproduct_id', ''), $subproduct_ids, $subproduct_names, 'Sub product', 'tbl_subproducts', $row_errors);
-            $segment_id = $resolve_lookup_id_or_create($get_col($data_row, 'segment_id', ''), $segment_ids, $segment_names, 'Segment', 'tbl_segments', $row_errors);
-            $proposer_name = addslashes($get_col($data_row, 'proposer_name', ''));
-            $plan_name = addslashes($get_col($data_row, 'plan_name', ''));
-            $organisation_name = addslashes($get_col($data_row, 'organisation_name', ''));
-            $issue_date = addslashes(normalizeInsuranceDateValue($get_col($data_row, 'issue_date', ''), ''));
-            $dob = addslashes(normalizeInsuranceDateValue($get_col($data_row, 'dob', ''), ''));
-            $premium_term = addslashes($get_col($data_row, 'premium_term', ''));
-            $payment_term = addslashes($get_col($data_row, 'payment_term', ''));
-            $payment_mode = addslashes(normalizeInsuranceChoice($get_col($data_row, 'payment_mode', ''), ['Monthly', 'Quarterly', 'Half Yearly', 'Yearly']));
-            $vehicle_name = addslashes($get_col($data_row, 'vehicle_name', ''));
-            $vehicle_no = addslashes($get_col($data_row, 'vehicle_no', ''));
-            $mfg_company = addslashes($get_col($data_row, 'mfg_company', ''));
-            $model_name = addslashes($get_col($data_row, 'model_name', ''));
-            $mfg_year = addslashes($get_col($data_row, 'mfg_year', ''));
-            $idv = floatval($get_col($data_row, 'idv', 0));
-            $policy_no = addslashes($get_col($data_row, 'policy_no', ''));
-            $email = addslashes($get_col($data_row, 'email', ''));
-            $mobile = addslashes($get_col($data_row, 'mobile', ''));
-            $start_date = addslashes(normalizeInsuranceDateValue($get_col($data_row, 'start_date', date('Y-m-d')), date('Y-m-d')));
-            $end_date = addslashes(normalizeInsuranceDateValue($get_col($data_row, 'end_date', date('Y-m-d', strtotime('+1 year'))), date('Y-m-d', strtotime('+1 year'))));
-            $medical_cover = $resolve_lookup_id($get_col($data_row, 'medical_cover', ''), $medical_ids, $medical_names, 'Medical Cover', $row_errors);
-            $total_sum_insured = floatval($get_col($data_row, 'total_sum_insured', 0));
-            $gst_no = addslashes($get_col($data_row, 'gst_no', ''));
-            $pan_no = addslashes($get_col($data_row, 'pan_no', ''));
-            $net_premium = floatval($get_col($data_row, 'net_premium', 0));
-            $gst_amount = floatval($get_col($data_row, 'gst_amount', ($net_premium * 0.18)));
-            $gross_premium = floatval($get_col($data_row, 'gross_premium', ($net_premium + $gst_amount)));
-            $insurance_company = $resolve_lookup_id_or_create($get_col($data_row, 'insurance_company', ''), $ins_company_ids, $ins_company_names, 'Insurance Company', 'tbl_insurance_companies', $row_errors);
-            $policy_doc = addslashes($get_col($data_row, 'policy_doc', ''));
-            $remarks = addslashes($get_col($data_row, 'remarks', ''));
-            $status = strtolower(addslashes(normalizeInsuranceChoice($get_col($data_row, 'status', ''), ['active', 'inactive', 'expired', 'pending'])));
-            if ($status === '') {
-                $status = 'active';
-            }
+                $company_only_raw = trim((string) $get_col($data_row, 'company_only', ''));
+                $company_only = $resolve_company_lookup_id($company_only_raw, 'Company', $row_errors);
+                if ($company_only > 0) {
+                    $company_type = 'company';
+                    $company_id = $company_only;
+                    $consumer_id = 0;
+                }
+                if (
+                    $company_id <= 0
+                    && $consumer_id <= 0
+                    && !$has_client_combined_column
+                    && !$has_company_column
+                    && ($has_company_id_column || $has_consumer_id_column)
+                ) {
+                    $company_id = $resolve_company_lookup_id($company_id_raw, 'Company', $row_errors);
+                    $consumer_id = $resolve_lookup_id($consumer_id_raw, $consumer_ids, $consumer_names, 'Consumer', $row_errors);
+                }
+                $business_type = addslashes(normalizeInsuranceChoice($get_col($data_row, 'business_type', ''), ['Fresh/New', 'Renewal/Rollover', 'Endorsement']));
+                $customer_type = addslashes(normalizeInsuranceChoice($get_col($data_row, 'customer_type', ''), ['Individual', 'Organisation']));
+                $subproduct_id = $resolve_lookup_id_or_create($get_col($data_row, 'subproduct_id', ''), $subproduct_ids, $subproduct_names, 'Sub product', 'tbl_subproducts', $row_errors);
+                $segment_id = $resolve_lookup_id_or_create($get_col($data_row, 'segment_id', ''), $segment_ids, $segment_names, 'Segment', 'tbl_segments', $row_errors);
+                $proposer_name = addslashes($get_col($data_row, 'proposer_name', ''));
+                $plan_name = addslashes($get_col($data_row, 'plan_name', ''));
+                $organisation_name = addslashes($get_col($data_row, 'organisation_name', ''));
+                $issue_date = addslashes(normalizeInsuranceDateValue($get_col($data_row, 'issue_date', ''), ''));
+                $dob = addslashes(normalizeInsuranceDateValue($get_col($data_row, 'dob', ''), ''));
+                $premium_term = addslashes($get_col($data_row, 'premium_term', ''));
+                $payment_term = addslashes($get_col($data_row, 'payment_term', ''));
+                $payment_mode = addslashes(normalizeInsuranceChoice($get_col($data_row, 'payment_mode', ''), ['Monthly', 'Quarterly', 'Half Yearly', 'Yearly']));
+                $vehicle_name = addslashes($get_col($data_row, 'vehicle_name', ''));
+                $vehicle_no = addslashes($get_col($data_row, 'vehicle_no', ''));
+                $mfg_company = addslashes($get_col($data_row, 'mfg_company', ''));
+                $model_name = addslashes($get_col($data_row, 'model_name', ''));
+                $mfg_year = addslashes($get_col($data_row, 'mfg_year', ''));
+                $idv = floatval($get_col($data_row, 'idv', 0));
+                $policy_no = addslashes($get_col($data_row, 'policy_no', ''));
+                $email = addslashes($get_col($data_row, 'email', ''));
+                $mobile = addslashes($get_col($data_row, 'mobile', ''));
+                $start_date = addslashes(normalizeInsuranceDateValue($get_col($data_row, 'start_date', date('Y-m-d')), date('Y-m-d')));
+                $end_date = addslashes(normalizeInsuranceDateValue($get_col($data_row, 'end_date', date('Y-m-d', strtotime('+1 year'))), date('Y-m-d', strtotime('+1 year'))));
+                $medical_cover = $resolve_lookup_id($get_col($data_row, 'medical_cover', ''), $medical_ids, $medical_names, 'Medical Cover', $row_errors);
+                $total_sum_insured = floatval($get_col($data_row, 'total_sum_insured', 0));
+                $gst_no = addslashes($get_col($data_row, 'gst_no', ''));
+                $pan_no = addslashes($get_col($data_row, 'pan_no', ''));
+                $net_premium = floatval($get_col($data_row, 'net_premium', 0));
+                $gst_amount = floatval($get_col($data_row, 'gst_amount', ($net_premium * 0.18)));
+                $gross_premium = floatval($get_col($data_row, 'gross_premium', ($net_premium + $gst_amount)));
+                $insurance_company = $resolve_lookup_id_or_create($get_col($data_row, 'insurance_company', ''), $ins_company_ids, $ins_company_names, 'Insurance Company', 'tbl_insurance_companies', $row_errors);
+                $policy_doc = addslashes($get_col($data_row, 'policy_doc', ''));
+                $remarks = addslashes($get_col($data_row, 'remarks', ''));
+                $status = strtolower(addslashes(normalizeInsuranceChoice($get_col($data_row, 'status', ''), ['active', 'inactive', 'expired', 'pending'])));
+                if ($status === '') {
+                    $status = 'active';
+                }
 
-            if (!empty($row_errors)) {
-                $errors[] = "Row $row_no: " . implode('; ', array_unique($row_errors));
-                continue;
-            }
+                if (!empty($row_errors)) {
+                    $errors[] = "Row $row_no: " . implode('; ', array_unique($row_errors));
+                    continue;
+                }
 
-            $sql = "INSERT INTO $table SET insurance_type='$insurance_type', company_type='$company_type', company_id='$company_id', consumer_id='$consumer_id', business_type='$business_type', customer_type='$customer_type', subproduct_id='$subproduct_id', segment_id='$segment_id', proposer_name='$proposer_name', plan_name='$plan_name', organisation_name='$organisation_name', issue_date='$issue_date', dob='$dob', premium_term='$premium_term', payment_term='$payment_term', payment_mode='$payment_mode', vehicle_name='$vehicle_name', vehicle_no='$vehicle_no', mfg_company='$mfg_company', model_name='$model_name', mfg_year='$mfg_year', idv='$idv', policy_no='$policy_no', email='$email', mobile='$mobile', start_date='$start_date', end_date='$end_date', medical_cover='$medical_cover', total_sum_insured='$total_sum_insured', gst_no='$gst_no', pan_no='$pan_no', net_premium='$net_premium', gst_amount='$gst_amount', gross_premium='$gross_premium', insurance_company='$insurance_company', policy_doc='$policy_doc', remarks='$remarks', status='$status'";
-            if ($ai_db->aiQuery($sql)) {
-                $count++;
+                $sql = "INSERT INTO $table SET insurance_type='$insurance_type', company_type='$company_type', company_id='$company_id', consumer_id='$consumer_id', business_type='$business_type', customer_type='$customer_type', subproduct_id='$subproduct_id', segment_id='$segment_id', proposer_name='$proposer_name', plan_name='$plan_name', organisation_name='$organisation_name', issue_date='$issue_date', dob='$dob', premium_term='$premium_term', payment_term='$payment_term', payment_mode='$payment_mode', vehicle_name='$vehicle_name', vehicle_no='$vehicle_no', mfg_company='$mfg_company', model_name='$model_name', mfg_year='$mfg_year', idv='$idv', policy_no='$policy_no', email='$email', mobile='$mobile', start_date='$start_date', end_date='$end_date', medical_cover='$medical_cover', total_sum_insured='$total_sum_insured', gst_no='$gst_no', pan_no='$pan_no', net_premium='$net_premium', gst_amount='$gst_amount', gross_premium='$gross_premium', insurance_company='$insurance_company', policy_doc='$policy_doc', remarks='$remarks', status='$status'";
+                if ($ai_db->aiQuery($sql)) {
+                    $count++;
+                }
             }
-        }
-        if (!empty($errors)) {
-            $preview = implode(' | ', array_slice($errors, 0, 3));
-            $remaining = count($errors) > 3 ? ' | +' . (count($errors) - 3) . ' more errors' : '';
-            $_SESSION['error'] = "Import validation failed. $count rows imported, " . count($errors) . " rows failed. $preview$remaining";
-        } else {
-            $_SESSION['success'] = "$count policies imported successfully!";
-        }
+            if (!empty($errors)) {
+                $preview = implode(' | ', array_slice($errors, 0, 3));
+                $remaining = count($errors) > 3 ? ' | +' . (count($errors) - 3) . ' more errors' : '';
+                $_SESSION['error'] = "Import validation failed. $count rows imported, " . count($errors) . " rows failed. $preview$remaining";
+            } else {
+                $_SESSION['success'] = "$count policies imported successfully!";
+            }
         } else {
             $_SESSION['error'] = "Invalid or empty import file!";
         }
@@ -1343,7 +1344,7 @@ if ($mode === 'list') {
     // --- AJAX RESPONSE HANDLER ---
     if (isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == 1) {
         ob_start();
-        ?>
+    ?>
         <table class="table table-hover align-middle mb-0" style="font-size:12.2px;">
             <thead style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
                 <tr>
@@ -1396,7 +1397,7 @@ if ($mode === 'list') {
                                 $ps_class = 'bg-soft-danger text-danger';
                             }
                         }
-                        ?>
+                    ?>
                         <tr>
                             <td class="ps-4 text-muted small"><?php echo $sr_no++; ?></td>
                             <td>
@@ -1466,18 +1467,18 @@ if ($mode === 'list') {
                                             class="ti ti-dots-vertical"></i></a>
                                     <div class="dropdown-menu dropdown-menu-end shadow border-0">
                                         <?php if ($ai_core->aiCheckPermission('insurance', 'edit')): ?>
-                                        <a class="dropdown-item py-2"
-                                            href="<?php echo $redirection_url; ?>?mode=edit&id=<?php echo $row->id; ?>">
-                                            <i class="ti ti-edit me-2 text-info"></i>Edit
-                                        </a>
+                                            <a class="dropdown-item py-2"
+                                                href="<?php echo $redirection_url; ?>?mode=edit&id=<?php echo $row->id; ?>">
+                                                <i class="ti ti-edit me-2 text-info"></i>Edit
+                                            </a>
                                         <?php endif; ?>
                                         <?php if ($ai_core->aiCheckPermission('insurance', 'delete')): ?>
-                                        <div class="dropdown-divider"></div>
-                                        <a class="dropdown-item py-2 text-danger"
-                                            href="<?php echo $redirection_url; ?>?mode=delete&id=<?php echo $row->id; ?>"
-                                            onclick="return confirm('Delete this policy?')">
-                                            <i class="ti ti-trash me-2"></i>Delete
-                                        </a>
+                                            <div class="dropdown-divider"></div>
+                                            <a class="dropdown-item py-2 text-danger"
+                                                href="<?php echo $redirection_url; ?>?mode=delete&id=<?php echo $row->id; ?>"
+                                                onclick="return confirm('Delete this policy?')">
+                                                <i class="ti ti-trash me-2"></i>Delete
+                                            </a>
                                         <?php endif; ?>
                                     </div>
                                 </div>
@@ -1535,7 +1536,7 @@ if ($mode === 'list') {
                 </nav>
             </div>
         <?php endif; ?>
-        <?php
+<?php
         $html = ob_get_clean();
         echo json_encode(['html' => $html]);
         exit;
@@ -1563,7 +1564,7 @@ if (isset($_SESSION['user_type']) && $_SESSION['user_type'] !== 'admin' && !empt
     $u_branch_esc = addslashes($u_branch);
     $b_obj = $ai_db->aiGetQueryObj("SELECT id FROM tbl_branches WHERE LOWER(name)=LOWER('$u_branch_esc') LIMIT 1");
     $b_id = !empty($b_obj) ? $b_obj[0]->id : 0;
-    
+
     $branch_conds = ["LOWER(TRIM(office_branch)) = LOWER(TRIM('$u_branch_esc'))"];
     if ($b_id > 0) {
         $branch_conds[] = "office_branch = '$b_id'";
@@ -1750,7 +1751,7 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                                     <?php
                                     $sr_no = ($page - 1) * $limit + 1;
                                     foreach ($list_data as $row):
-                                        ?>
+                                    ?>
                                         <?php
                                         $t = strtolower($row->insurance_type ?? '');
                                         $tc = $type_colors[$t] ?? ['bg' => '#f5f5f5', 'color' => '#555', 'label' => ucfirst($t)];
@@ -1849,18 +1850,18 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                                                         aria-expanded="false"><i class="ti ti-dots-vertical"></i></a>
                                                     <div class="dropdown-menu dropdown-menu-end shadow border-0">
                                                         <?php if ($ai_core->aiCheckPermission('insurance', 'edit')): ?>
-                                                        <a class="dropdown-item py-2"
-                                                            href="<?php echo $redirection_url; ?>?mode=edit&id=<?php echo $row->id; ?>">
-                                                            <i class="ti ti-edit me-2 text-info"></i>Edit
-                                                        </a>
+                                                            <a class="dropdown-item py-2"
+                                                                href="<?php echo $redirection_url; ?>?mode=edit&id=<?php echo $row->id; ?>">
+                                                                <i class="ti ti-edit me-2 text-info"></i>Edit
+                                                            </a>
                                                         <?php endif; ?>
                                                         <?php if ($ai_core->aiCheckPermission('insurance', 'delete')): ?>
-                                                        <div class="dropdown-divider"></div>
-                                                        <a class="dropdown-item py-2 text-danger"
-                                                            href="<?php echo $redirection_url; ?>?mode=delete&id=<?php echo $row->id; ?>"
-                                                            onclick="return confirm('Delete this policy?')">
-                                                            <i class="ti ti-trash me-2"></i>Delete
-                                                        </a>
+                                                            <div class="dropdown-divider"></div>
+                                                            <a class="dropdown-item py-2 text-danger"
+                                                                href="<?php echo $redirection_url; ?>?mode=delete&id=<?php echo $row->id; ?>"
+                                                                onclick="return confirm('Delete this policy?')">
+                                                                <i class="ti ti-trash me-2"></i>Delete
+                                                            </a>
                                                         <?php endif; ?>
                                                     </div>
                                                 </div>
@@ -1961,6 +1962,7 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                                         Vehicle</option>
                                     <option value="life" <?php echo $current_type == 'life' ? 'selected' : ''; ?>>Life
                                     </option>
+                                    <option value="marine" <?php echo $current_type == 'marine' ? 'selected' : ''; ?>>Marine</option>
                                 </select>
                                 <!-- Hidden input sends value to DB since disabled selects are not submitted -->
                                 <input type="hidden" name="insurance_type"
@@ -1974,6 +1976,7 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                                     <option value="fire">Fire</option>
                                     <option value="vehicle">Vehicle</option>
                                     <option value="life">Life</option>
+                                    <option value="marine">Marine</option>
                                 </select>
                             <?php endif; ?>
                             <div class="invalid-feedback">Please select insurance type.</div>
@@ -2408,7 +2411,7 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
 <?php include 'includes/footer.php'; ?>
 
 <script>
-    (function () {
+    (function() {
         const typeSelect = document.getElementById('import_insurance_type');
         const sampleLink = document.getElementById('downloadSampleLink');
         if (!typeSelect || !sampleLink) return;
@@ -2485,7 +2488,7 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                 $mc.empty().append('<option value="">Select Medical Cover</option>');
 
                 // Filter and re-add
-                allOptions.each(function () {
+                allOptions.each(function() {
                     var $opt = $(this);
                     var optType = $opt.data('type');
                     if ($opt.val() === "") return; // Skip empty
@@ -2499,12 +2502,20 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                 $mc.val(selectedVal);
 
                 if ($mc.hasClass('select2-hidden-accessible')) {
-                    $mc.select2('destroy').select2({ width: '100%', allowClear: true, placeholder: 'Select Medical Cover' });
+                    $mc.select2('destroy').select2({
+                        width: '100%',
+                        allowClear: true,
+                        placeholder: 'Select Medical Cover'
+                    });
                 }
-            } catch (e) { console.error('Medical cover filter error:', e); }
+            } catch (e) {
+                console.error('Medical cover filter error:', e);
+            }
 
             // Fix Select2 width=0 on newly visible elements
-            setTimeout(function () { $(window).trigger('resize'); }, 50);
+            setTimeout(function() {
+                $(window).trigger('resize');
+            }, 50);
         }
 
         function calculatePremium() {
@@ -2518,7 +2529,7 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
         function clearClientDetails() {
             // Clear auto-filled fields when insurance type / client changes
             var fields = ['proposer_name', 'organisation_name', 'email', 'mobile', 'gst_no', 'pan_no'];
-            fields.forEach(function (name) {
+            fields.forEach(function(name) {
                 var $field = $('[name="' + name + '"]');
                 if (!$field.length) return;
                 $field.val('').trigger('input');
@@ -2527,7 +2538,7 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
 
         function resetClientSelectors() {
             // Clear all client selectors (Select2-safe)
-            ['#client_combined', '#company_only', '#consumer_id'].forEach(function (sel) {
+            ['#client_combined', '#company_only', '#consumer_id'].forEach(function(sel) {
                 var $el = $(sel);
                 if (!$el.length) return;
                 $el.val('').trigger('change');
@@ -2547,7 +2558,7 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                 pan_no: $option.data('pan') || ''
             };
 
-            Object.keys(map).forEach(function (name) {
+            Object.keys(map).forEach(function(name) {
                 var $field = $('[name="' + name + '"]');
                 if (!$field.length) return;
 
@@ -2563,11 +2574,11 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
             fillClientDetailsFromOption(select.options[select.selectedIndex]);
         }
 
-        $(document).ready(function () {
+        $(document).ready(function() {
             // footer.php already initializes $('select').select2() globally
             toggleFields();
 
-            $('#insurance_type').on('change', function () {
+            $('#insurance_type').on('change', function() {
                 // When insurance type changes, dependent client/company selection and auto-filled fields
                 // must be cleared so old values don't remain.
                 resetClientSelectors();
@@ -2575,20 +2586,20 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                 toggleFields();
             });
 
-            $('#client_combined').on('change select2:select', function () {
+            $('#client_combined').on('change select2:select', function() {
                 fillClientDetails('client_combined');
             });
 
-            $('#company_only').on('change select2:select', function () {
+            $('#company_only').on('change select2:select', function() {
                 fillClientDetails('company_only');
             });
 
-            $('#consumer_id').on('change select2:select', function () {
+            $('#consumer_id').on('change select2:select', function() {
                 fillClientDetails('consumer_id');
             });
 
             // Date validation: End Date cannot be before Start Date
-            $('#policy_start_date').on('change', function () {
+            $('#policy_start_date').on('change', function() {
                 var startDate = $(this).val();
                 $('#policy_end_date').attr('min', startDate);
                 if ($('#policy_end_date').val() && $('#policy_end_date').val() < startDate) {
@@ -2602,8 +2613,8 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
 
             // Bootstrap 5 form validation
             var forms = document.querySelectorAll('.needs-validation');
-            Array.prototype.slice.call(forms).forEach(function (form) {
-                form.addEventListener('submit', function (event) {
+            Array.prototype.slice.call(forms).forEach(function(form) {
+                form.addEventListener('submit', function(event) {
                     if (!form.checkValidity()) {
                         event.preventDefault();
                         event.stopPropagation();
@@ -2622,7 +2633,7 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
             window.location.href = 'insurance.php?action=export_excel&' + filterData;
         }
 
-        $(document).ready(function () {
+        $(document).ready(function() {
             // --- AJAX FILTERING LOGIC ---
             function loadListData() {
                 var formData = $('#ajaxFilterForm').serialize();
@@ -2635,10 +2646,10 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                     type: 'POST',
                     data: formData,
                     dataType: 'json',
-                    success: function (response) {
+                    success: function(response) {
                         $('#ajaxTableContainer').html(response.html).css('opacity', '1');
                     },
-                    error: function (xhr, status, error) {
+                    error: function(xhr, status, error) {
                         console.error('AJAX Error:', status, error);
                         $('#ajaxTableContainer').css('opacity', '1');
                     }
@@ -2646,34 +2657,34 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
             }
 
             // Centralized Filter Trigger
-            $('#ajaxFilterForm').on('submit', function (e) {
+            $('#ajaxFilterForm').on('submit', function(e) {
                 e.preventDefault();
                 $('#currentPage').val(1);
                 loadListData();
             });
 
             // Trigger submit on button click
-            $('#btnFilterSubmit').on('click', function (e) {
+            $('#btnFilterSubmit').on('click', function(e) {
                 e.preventDefault();
                 $('#ajaxFilterForm').submit();
             });
 
             // Handle Enter key in inputs
-            $('#ajaxFilterForm input').on('keypress', function (e) {
+            $('#ajaxFilterForm input').on('keypress', function(e) {
                 if (e.which == 13) {
                     e.preventDefault();
                     $('#ajaxFilterForm').submit();
                 }
             });
 
-            $(document).on('click', '.ajax-page', function (e) {
+            $(document).on('click', '.ajax-page', function(e) {
                 e.preventDefault();
                 var page = $(this).data('page');
                 $('#currentPage').val(page);
                 loadListData();
             });
 
-            $('#resetFilters').on('click', function (e) {
+            $('#resetFilters').on('click', function(e) {
                 e.preventDefault();
                 $('#ajaxFilterForm')[0].reset();
                 $('.filter-input').val('').trigger('change');
