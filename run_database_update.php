@@ -30,6 +30,28 @@ $queries = [
         expiry_date DATE NULL,
         status VARCHAR(100) DEFAULT ''
     )",
+    "CREATE TABLE IF NOT EXISTS tbl_dsc_renewal_history (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        dsc_id INT NOT NULL,
+        old_expiry_date DATE NULL,
+        new_expiry_date DATE NOT NULL,
+        remarks VARCHAR(255) DEFAULT '',
+        renewed_by VARCHAR(255) DEFAULT '',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_dsc_id (dsc_id)
+    )",
+    "CREATE TABLE IF NOT EXISTS tbl_stability_renewal_history (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        stability_id INT NOT NULL,
+        old_stability_date DATE NULL,
+        new_stability_date DATE NOT NULL,
+        old_expiry_date DATE NULL,
+        new_expiry_date DATE NOT NULL,
+        remarks VARCHAR(255) DEFAULT '',
+        renewed_by VARCHAR(255) DEFAULT '',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_stability_id (stability_id)
+    )",
     "ALTER TABLE tbl_labour_licenses ADD COLUMN IF NOT EXISTS license_number VARCHAR(255) DEFAULT '' AFTER company_id",
     "ALTER TABLE tbl_labour_licenses ADD COLUMN IF NOT EXISTS license_date DATE NULL AFTER license_number",
     "ALTER TABLE tbl_labour_licenses ADD COLUMN IF NOT EXISTS remarks TEXT NULL AFTER license_type",
@@ -48,6 +70,7 @@ $queries = [
     "ALTER TABLE tbl_vendors_companies ADD COLUMN IF NOT EXISTS ptrc_number VARCHAR(255) DEFAULT '' AFTER lwf_password",
     "ALTER TABLE tbl_vendors_companies ADD COLUMN IF NOT EXISTS ptec_number VARCHAR(255) DEFAULT '' AFTER ptrc_number",
     "ALTER TABLE tbl_vendors_companies ADD COLUMN IF NOT EXISTS establishment_registration_number VARCHAR(255) DEFAULT '' AFTER ptec_number",
+    "ALTER TABLE tbl_renewal_logs ADD COLUMN IF NOT EXISTS dsc_id INT(11) DEFAULT NULL AFTER id",
     "ALTER TABLE tbl_bulk_email_logs ADD COLUMN IF NOT EXISTS filter_type VARCHAR(100) DEFAULT 'All' AFTER to_email",
     "ALTER TABLE tbl_factory_quotations ADD COLUMN IF NOT EXISTS mail_status VARCHAR(20) DEFAULT 'pending' AFTER status",
     "UPDATE tbl_factory_quotations SET mail_status='send' WHERE LOWER(client_approval_status)='mail sent' AND (mail_status IS NULL OR mail_status='' OR mail_status='pending')"

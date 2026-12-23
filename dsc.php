@@ -62,6 +62,37 @@ function getDscBranchWhere($table_alias = '') {
     return " AND 1=0";
 }
 
+function isDscRenewable($expiry_date) {
+    if (empty($expiry_date) || $expiry_date == '0000-00-00') {
+        return true;
+    }
+    $renew_from = date('Y-m-d', strtotime($expiry_date . ' -1 month'));
+    return date('Y-m-d') >= $renew_from;
+}
+
+function attachDscRenewCounts($list_data) {
+    global $ai_db;
+    if (empty($list_data)) {
+        return $list_data;
+    }
+    foreach ($list_data as $row) {
+        $row->renew_count = 0;
+    }
+    if (empty($ai_db->aiGetQueryObj("SHOW TABLES LIKE 'tbl_dsc_renewal_history'"))) {
+        return $list_data;
+    }
+    $ids = implode(',', array_map(fn($r) => intval($r->id), $list_data));
+    $counts = $ai_db->aiGetQueryObj("SELECT dsc_id, COUNT(*) AS cnt FROM tbl_dsc_renewal_history WHERE dsc_id IN ($ids) GROUP BY dsc_id");
+    $count_map = [];
+    foreach ((array) $counts as $c) {
+        $count_map[$c->dsc_id] = intval($c->cnt);
+    }
+    foreach ($list_data as $row) {
+        $row->renew_count = $count_map[$row->id] ?? 0;
+    }
+    return $list_data;
+}
+
 $mode = $_REQUEST['mode'] ?? 'list';
 $id = isset($_REQUEST['id']) ? intval($_REQUEST['id']) : 0;
 $data = null;
@@ -94,7 +125,7 @@ if (isset($_POST['ajax_fetch'])) {
     $total_pages = ceil($total_records / $limit);
 
     $sql = "SELECT * FROM $table $where ORDER BY id DESC LIMIT $limit OFFSET $offset";
-    $list_data = $ai_db->aiGetQueryObj($sql);
+    $list_data = attachDscRenewCounts($ai_db->aiGetQueryObj($sql));
 
     ob_start();
     if (empty($list_data)) {
@@ -130,6 +161,16 @@ if (isset($_POST['ajax_fetch'])) {
                             <?php if ($ai_core->aiCheckPermission('dsc', 'edit')): ?>
                             <a class="dropdown-item py-2" href="dsc.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                     class="ti ti-edit me-2 text-info"></i> Edit</a>
+                            <?php if (isDscRenewable($row->dsc_date)): ?>
+                            <a class="dropdown-item py-2" href="javascript:void(0)"
+                                onclick="openRenewModal(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->entity_name), ENT_QUOTES); ?>', '<?php echo $row->dsc_date; ?>')"><i
+                                    class="ti ti-refresh me-2 text-success"></i> Renew</a>
+                            <?php endif; ?>
+                            <?php endif; ?>
+                            <?php if ($row->renew_count > 0): ?>
+                            <a class="dropdown-item py-2" href="javascript:void(0)"
+                                onclick="viewRenewHistory(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->entity_name), ENT_QUOTES); ?>')"><i
+                                    class="ti ti-history me-2 text-primary"></i> Renewal History</a>
                             <?php endif; ?>
                             <?php if ($ai_core->aiCheckPermission('dsc', 'delete')): ?>
                             <div class="dropdown-divider"></div>
@@ -196,6 +237,78 @@ if (isset($_POST['ajax_toggle_io'])) {
     } else {
         echo json_encode(['status' => 'error', 'message' => 'Failed to update status.']);
     }
+    exit;
+}
+
+// --- HANDLE RENEW ---
+if (isset($_POST['btn_renew'])) {
+    if (!$ai_core->aiCheckPermission('dsc', 'edit')) {
+        $_SESSION['error'] = "You do not have permission to renew DSC records.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $renew_id = intval($_POST['renew_id'] ?? 0);
+    $new_expiry = trim($_POST['new_expiry_date'] ?? '');
+    $renew_remarks = addslashes(trim($_POST['renew_remarks'] ?? ''));
+    $new_expiry_dt = DateTime::createFromFormat('Y-m-d', $new_expiry);
+
+    if ($renew_id <= 0 || !$new_expiry_dt || $new_expiry_dt->format('Y-m-d') !== $new_expiry) {
+        $_SESSION['error'] = "Please select a valid new expiry date.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $res = $ai_db->aiGetQueryObj("SELECT id, certification_name, dsc_date, dsc_type FROM $table WHERE id='$renew_id' " . getDscBranchWhere() . " LIMIT 1");
+    if (empty($res)) {
+        $_SESSION['error'] = "DSC record not found.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $old_expiry = $res[0]->dsc_date;
+    if (!isDscRenewable($old_expiry)) {
+        $_SESSION['error'] = "Renewal is allowed only within 1 month before the expiry date.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+    $old_expiry_sql = (!empty($old_expiry) && $old_expiry != '0000-00-00') ? "'$old_expiry'" : "NULL";
+    $cert_name = addslashes($res[0]->certification_name);
+    $admin_name = addslashes($_SESSION['username'] ?? 'Admin');
+
+    $history_sql = "INSERT INTO tbl_dsc_renewal_history SET dsc_id='$renew_id', old_expiry_date=$old_expiry_sql, new_expiry_date='$new_expiry', remarks='$renew_remarks', renewed_by='$admin_name'";
+
+    if ($ai_db->aiQuery($history_sql) && $ai_db->aiQuery("UPDATE $table SET dsc_date='$new_expiry' WHERE id='$renew_id'")) {
+        $ai_db->aiQuery("INSERT INTO tbl_dsc_logs SET action='Renewed', performed_by='$admin_name', certification_name='$cert_name', expiry_date='$new_expiry', status='{$res[0]->dsc_type}'");
+        $_SESSION['success'] = "DSC renewed successfully. New expiry date: " . date('d M Y', strtotime($new_expiry));
+    } else {
+        $_SESSION['error'] = "Failed to renew DSC: " . mysqli_error($ai_conn);
+    }
+    $ai_core->aiGoPage($redirection_url);
+    exit;
+}
+
+// --- AJAX RENEWAL HISTORY ---
+if (isset($_POST['ajax_renew_history'])) {
+    $history_id = intval($_POST['id'] ?? 0);
+    $owner = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$history_id' " . getDscBranchWhere() . " LIMIT 1");
+    if (empty($owner)) {
+        echo json_encode(['status' => 'error', 'message' => 'Record not found.']);
+        exit;
+    }
+
+    $history = $ai_db->aiGetQueryObj("SELECT * FROM tbl_dsc_renewal_history WHERE dsc_id='$history_id' ORDER BY id DESC");
+    $rows = [];
+    foreach ((array) $history as $h) {
+        $rows[] = [
+            'old_expiry_date' => (!empty($h->old_expiry_date) && $h->old_expiry_date != '0000-00-00') ? date('d M Y', strtotime($h->old_expiry_date)) : '-',
+            'new_expiry_date' => date('d M Y', strtotime($h->new_expiry_date)),
+            'remarks' => htmlspecialchars($h->remarks),
+            'renewed_by' => htmlspecialchars($h->renewed_by),
+            'renewed_on' => date('d M Y h:i A', strtotime($h->created_at)),
+        ];
+    }
+    echo json_encode(['status' => 'success', 'history' => $rows]);
     exit;
 }
 
@@ -549,7 +662,7 @@ if ($mode === 'list') {
     $total_res = $ai_db->aiGetQueryObj("SELECT COUNT(*) as total FROM $table WHERE 1=1 $branch_w");
     $total_records = $total_res[0]->total;
     $total_pages = ceil($total_records / $limit);
-    $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table WHERE 1=1 $branch_w ORDER BY id DESC LIMIT $limit");
+    $list_data = attachDscRenewCounts($ai_db->aiGetQueryObj("SELECT * FROM $table WHERE 1=1 $branch_w ORDER BY id DESC LIMIT $limit"));
 }
 ?>
 
@@ -685,6 +798,16 @@ if ($mode === 'list') {
                                                         <a class="dropdown-item py-2"
                                                             href="dsc.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                 class="ti ti-edit me-2 text-info"></i> Edit</a>
+                                                        <?php if (isDscRenewable($row->dsc_date)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                            onclick="openRenewModal(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->entity_name), ENT_QUOTES); ?>', '<?php echo $row->dsc_date; ?>')"><i
+                                                                class="ti ti-refresh me-2 text-success"></i> Renew</a>
+                                                        <?php endif; ?>
+                                                        <?php endif; ?>
+                                                        <?php if ($row->renew_count > 0): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                            onclick="viewRenewHistory(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->entity_name), ENT_QUOTES); ?>')"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Renewal History</a>
                                                         <?php endif; ?>
                                                         <?php if ($ai_core->aiCheckPermission('dsc', 'delete')): ?>
                                                         <div class="dropdown-divider"></div>
@@ -893,6 +1016,75 @@ if ($mode === 'list') {
     </div>
 </div>
 
+<!-- Renew Modal -->
+<div class="modal fade" id="renewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-soft-success py-3">
+                <h5 class="modal-title d-flex align-items-center text-success">
+                    <i class="ti ti-refresh me-2 fs-20"></i>Renew DSC
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form action="dsc.php" method="POST">
+                <input type="hidden" name="renew_id" id="renew_id">
+                <div class="modal-body p-4">
+                    <p class="mb-3"><span class="text-muted">Entity:</span> <strong id="renew_entity"></strong></p>
+                    <div class="mb-3">
+                        <label class="form-label">Current Expiry Date</label>
+                        <input type="text" id="renew_current_date" class="form-control" readonly>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">New Expiry Date <span class="text-danger">*</span></label>
+                        <input type="date" name="new_expiry_date" id="new_expiry_date" class="form-control" required>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label">Remarks</label>
+                        <input type="text" name="renew_remarks" class="form-control" placeholder="Optional">
+                    </div>
+                </div>
+                <div class="modal-footer bg-light border-0">
+                    <button type="button" class="btn btn-white border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" name="btn_renew" class="btn btn-success px-4">
+                        <i class="ti ti-check me-1"></i>Renew
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Renewal History Modal -->
+<div class="modal fade" id="renewHistoryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header py-3">
+                <h5 class="modal-title d-flex align-items-center">
+                    <i class="ti ti-history me-2 fs-20"></i>Renewal History - <span id="history_entity" class="ms-1"></span>
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="bg-light">
+                            <tr>
+                                <th class="ps-4">#</th>
+                                <th>Old Expiry Date</th>
+                                <th>New Expiry Date</th>
+                                <th>Remarks</th>
+                                <th>Renewed By</th>
+                                <th class="pe-4">Renewed On</th>
+                            </tr>
+                        </thead>
+                        <tbody id="historyBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <style>
     .bg-soft-success {
         background-color: rgba(40, 199, 111, 0.1);
@@ -981,6 +1173,49 @@ if ($mode === 'list') {
                 $(btn).prop('disabled', false);
             }
         });
+    }
+
+    function formatDisplayDate(ymd) {
+        if (!ymd || ymd === '0000-00-00') return '-';
+        const d = new Date(ymd + 'T00:00:00');
+        return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    function openRenewModal(id, entity, currentDate) {
+        document.getElementById('renew_id').value = id;
+        document.getElementById('renew_entity').textContent = entity;
+        document.getElementById('renew_current_date').value = formatDisplayDate(currentDate);
+        const newDate = document.getElementById('new_expiry_date');
+        newDate.value = '';
+        newDate.min = (currentDate && currentDate !== '0000-00-00') ? currentDate : '';
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('renewModal')).show();
+    }
+
+    function viewRenewHistory(id, entity) {
+        const body = document.getElementById('historyBody');
+        document.getElementById('history_entity').textContent = entity;
+        body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Loading...</td></tr>';
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('renewHistoryModal')).show();
+
+        $.post('dsc.php', { ajax_renew_history: 1, id: id }, function (res) {
+            if (res.status !== 'success') {
+                body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">' + res.message + '</td></tr>';
+                return;
+            }
+            if (!res.history.length) {
+                body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">No renewal history found.</td></tr>';
+                return;
+            }
+            body.innerHTML = res.history.map((h, i) => `
+                <tr>
+                    <td class="ps-4">${i + 1}</td>
+                    <td>${h.old_expiry_date}</td>
+                    <td><span class="text-success fw-semibold">${h.new_expiry_date}</span></td>
+                    <td>${h.remarks || '-'}</td>
+                    <td>${h.renewed_by}</td>
+                    <td class="pe-4">${h.renewed_on}</td>
+                </tr>`).join('');
+        }, 'json');
     }
 
     document.getElementById('filterForm')?.addEventListener('submit', function (e) {

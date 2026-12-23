@@ -122,7 +122,7 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
             <p class="text-muted mb-1">Complete history of all renewal reminders sent automatically</p>
             <div class="d-flex align-items-center gap-3">
                 <small class="text-danger"><i class="ti ti-alarm me-1"></i>Automatic emails sent daily at 9:00 AM IST</small>
-                <small class="text-warning"><i class="ti ti-lock me-1"></i>Currently Active: DSC + Labour License + Stability Certificate + Factory License (Renewal) + Factory Quotation Status + Labour Inspection</small>
+                <small class="text-warning"><i class="ti ti-lock me-1"></i>Currently Active: DSC + Stability Certificate</small>
             </div>
         </div>
 
@@ -146,6 +146,7 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
                                 <option value="">All Types</option>
                                 <option value="Factory Quotation Status">Factory Quotation Status</option>
                                 <option value="DSC">DSC</option>
+                                <option value="Stability">Stability</option>
                                 <option value="Labour License">Labour License</option>
                             </select>
                         </div>
@@ -170,7 +171,6 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
                 </div>
             </div>
         </div>
-v>
 
         <!-- Stats Grid -->
         <div class="row g-3 mb-4">

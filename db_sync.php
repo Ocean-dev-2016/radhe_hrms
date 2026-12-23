@@ -138,9 +138,13 @@ header('Content-Type: text/html; charset=utf-8');
             ['tbl_factory_renewals', 'created_by', "varchar(255) DEFAULT NULL"],
             ['tbl_factory_renewals', 'updated_by', "varchar(255) DEFAULT NULL"],
 
+            // tbl_renewal_logs
+            ['tbl_renewal_logs', 'dsc_id', "INT(11) DEFAULT NULL AFTER `id`"],
+
             // tbl_stability
             ['tbl_stability', 'created_by', "varchar(255) DEFAULT NULL"],
             ['tbl_stability', 'updated_by', "varchar(255) DEFAULT NULL"],
+            ['tbl_stability', 'expiry_date', "DATE DEFAULT NULL AFTER `stability_date`"],
 
             // tbl_users
             ['tbl_users', 'branch', "VARCHAR(255) DEFAULT 'All' AFTER `dept`"],
@@ -159,6 +163,50 @@ header('Content-Type: text/html; charset=utf-8');
 
         foreach ($column_migrations as [$tbl, $col, $def]) {
             syncColumnIfMissing($ai_db, $ai_conn, $tbl, $col, $def);
+        }
+
+        // Backfill stability expiry_date (stability_date + 5 years - 1 day) for old records
+        $stab_backfill = $ai_db->aiQuery("UPDATE `tbl_stability` SET `expiry_date` = DATE_SUB(DATE_ADD(`stability_date`, INTERVAL 5 YEAR), INTERVAL 1 DAY) WHERE (`expiry_date` IS NULL OR `expiry_date` = '0000-00-00') AND `stability_date` IS NOT NULL AND `stability_date` != '0000-00-00'");
+        if ($stab_backfill !== false) {
+            echo "<div class='success'><strong>Success:</strong> <code>expiry_date</code> backfilled in <code>tbl_stability</code>.</div>";
+        } else {
+            echo "<div class='error'><strong>Error:</strong> Failed to backfill <code>expiry_date</code> in <code>tbl_stability</code>: " . mysqli_error($ai_conn) . "</div>";
+        }
+
+        $dsc_history_res = $ai_db->aiQuery("CREATE TABLE IF NOT EXISTS `tbl_dsc_renewal_history` (
+    `id` int(11) NOT NULL AUTO_INCREMENT,
+    `dsc_id` int(11) NOT NULL,
+    `old_expiry_date` date DEFAULT NULL,
+    `new_expiry_date` date NOT NULL,
+    `remarks` varchar(255) DEFAULT '',
+    `renewed_by` varchar(255) DEFAULT '',
+    `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+    PRIMARY KEY (`id`),
+    KEY `idx_dsc_id` (`dsc_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;");
+        if ($dsc_history_res !== false) {
+            echo "<div class='success'><strong>Success:</strong> Table <code>tbl_dsc_renewal_history</code> verified/created successfully!</div>";
+        } else {
+            echo "<div class='error'><strong>Error:</strong> Failed to create table <code>tbl_dsc_renewal_history</code>: " . mysqli_error($ai_conn) . "</div>";
+        }
+
+        $stab_history_res = $ai_db->aiQuery("CREATE TABLE IF NOT EXISTS `tbl_stability_renewal_history` (
+    `id` int(11) NOT NULL AUTO_INCREMENT,
+    `stability_id` int(11) NOT NULL,
+    `old_stability_date` date DEFAULT NULL,
+    `new_stability_date` date NOT NULL,
+    `old_expiry_date` date DEFAULT NULL,
+    `new_expiry_date` date NOT NULL,
+    `remarks` varchar(255) DEFAULT '',
+    `renewed_by` varchar(255) DEFAULT '',
+    `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+    PRIMARY KEY (`id`),
+    KEY `idx_stability_id` (`stability_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;");
+        if ($stab_history_res !== false) {
+            echo "<div class='success'><strong>Success:</strong> Table <code>tbl_stability_renewal_history</code> verified/created successfully!</div>";
+        } else {
+            echo "<div class='error'><strong>Error:</strong> Failed to create table <code>tbl_stability_renewal_history</code>: " . mysqli_error($ai_conn) . "</div>";
         }
 
         if ($create_res !== false) {

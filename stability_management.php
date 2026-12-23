@@ -87,6 +87,48 @@ function stabilityExpiryDate($baseDate)
     return date('Y-m-d', strtotime($baseDate . ' + 5 years - 1 day'));
 }
 
+function stabilityRowExpiry($row)
+{
+    if (!empty($row->expiry_date) && $row->expiry_date !== '0000-00-00') {
+        return $row->expiry_date;
+    }
+    return stabilityExpiryDate($row->stability_date ?? '');
+}
+
+function isStabilityRenewable($row)
+{
+    $expiry = stabilityRowExpiry($row);
+    if (empty($expiry)) {
+        return false;
+    }
+    $renew_from = date('Y-m-d', strtotime($expiry . ' -1 month'));
+    return date('Y-m-d') >= $renew_from;
+}
+
+function attachStabilityRenewCounts($list_data)
+{
+    global $ai_db;
+    if (empty($list_data)) {
+        return $list_data;
+    }
+    foreach ($list_data as $row) {
+        $row->renew_count = 0;
+    }
+    if (empty($ai_db->aiGetQueryObj("SHOW TABLES LIKE 'tbl_stability_renewal_history'"))) {
+        return $list_data;
+    }
+    $ids = implode(',', array_map(fn($r) => intval($r->id), $list_data));
+    $counts = $ai_db->aiGetQueryObj("SELECT stability_id, COUNT(*) AS cnt FROM tbl_stability_renewal_history WHERE stability_id IN ($ids) GROUP BY stability_id");
+    $count_map = [];
+    foreach ((array) $counts as $c) {
+        $count_map[$c->stability_id] = intval($c->cnt);
+    }
+    foreach ($list_data as $row) {
+        $row->renew_count = $count_map[$row->id] ?? 0;
+    }
+    return $list_data;
+}
+
 function getStabilityFilterWhere()
 {
     $where = "";
@@ -96,8 +138,8 @@ function getStabilityFilterWhere()
         $where .= " AND (company_name LIKE '%$search%' OR phone LIKE '%$search%')";
     }
 
-    // Must stay in sync with stabilityExpiryDate()
-    $expiry_sql = "DATE_SUB(DATE_ADD(stability_date, INTERVAL 5 YEAR), INTERVAL 1 DAY)";
+    // Fallback must stay in sync with stabilityExpiryDate()
+    $expiry_sql = "IF(expiry_date IS NOT NULL AND expiry_date != '0000-00-00', expiry_date, DATE_SUB(DATE_ADD(stability_date, INTERVAL 5 YEAR), INTERVAL 1 DAY))";
 
     $expiry_month = isset($_GET['expiry_month']) ? intval($_GET['expiry_month']) : 0;
     if ($expiry_month > 0 && $expiry_month <= 12) {
@@ -331,7 +373,7 @@ if (isset($_POST['btn_import'])) {
             return trim((string) ($row[$header_map[$normalized_key]] ?? ''));
         };
 
-        $date_fields = ['assigned_date', 'submitted_date', 'stability_date', 'approval_date', 'validity_date'];
+        $date_fields = ['assigned_date', 'submitted_date', 'stability_date', 'expiry_date', 'approval_date', 'validity_date'];
         $count = 0;
 
         for ($row_idx = 1; $row_idx < count($all_rows); $row_idx++) {
@@ -355,6 +397,7 @@ if (isset($_POST['btn_import'])) {
                 'email' => 'Email Address',
                 'assigned_date' => 'Assigned Date',
                 'stability_date' => 'Stability Date',
+                'expiry_date' => 'Expiry Date',
                 'submitted_date' => 'Submitted Date',
                 'status' => 'Current Status',
                 'drawing_file' => 'Drawing / Calculation Sheet',
@@ -374,6 +417,16 @@ if (isset($_POST['btn_import'])) {
                     } else {
                         $ts = strtotime($value);
                         $value = $ts ? date('Y-m-d', $ts) : $value;
+                    }
+                }
+
+                if ($field === 'expiry_date' && $value === '') {
+                    $stab_raw = $get_col($data_row, 'Stability Date');
+                    if ($stab_raw !== '') {
+                        if (is_numeric($stab_raw) && floatval($stab_raw) > 1000) {
+                            $stab_raw = excelSerialToDate($stab_raw);
+                        }
+                        $value = stabilityExpiryDate($stab_raw);
                     }
                 }
 
@@ -424,6 +477,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample_csv') {
         'email',
         'assigned_date',
         'stability_date',
+        'expiry_date',
         'submitted_date',
         'status'
     ];
@@ -435,6 +489,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample_csv') {
         'email' => 'Email Address',
         'assigned_date' => 'Assigned Date',
         'stability_date' => 'Stability Date',
+        'expiry_date' => 'Expiry Date',
         'submitted_date' => 'Submitted Date',
         'status' => 'Current Status',
         'drawing_file' => 'Drawing / Calculation Sheet',
@@ -455,6 +510,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample_csv') {
         'email' => 'demo@example.com',
         'assigned_date' => date('Y-m-d'),
         'stability_date' => date('Y-m-d'),
+        'expiry_date' => stabilityExpiryDate(date('Y-m-d')),
         'submitted_date' => date('Y-m-d'),
         'status' => 'Active',
         'approval_date' => '',
@@ -493,6 +549,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample_excel') {
         'email',
         'assigned_date',
         'stability_date',
+        'expiry_date',
         'submitted_date',
         'status'
     ];
@@ -505,6 +562,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample_excel') {
         'email' => 'Email Address',
         'assigned_date' => 'Assigned Date',
         'stability_date' => 'Stability Date',
+        'expiry_date' => 'Expiry Date',
         'submitted_date' => 'Submitted Date',
         'status' => 'Current Status',
         'drawing_file' => 'Drawing / Calculation Sheet',
@@ -528,6 +586,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample_excel') {
         'email' => 'demo@example.com',
         'assigned_date' => date('Y-m-d'),
         'stability_date' => date('Y-m-d'),
+        'expiry_date' => stabilityExpiryDate(date('Y-m-d')),
         'submitted_date' => date('Y-m-d'),
         'status' => 'Active',
         'approval_date' => '',
@@ -608,7 +667,8 @@ if (isset($_GET['action']) && $_GET['action'] == 'export_excel') {
         // Dates
         $assigned_d = (!empty($r->assigned_date) && $r->assigned_date !== '0000-00-00') ? date('d/m/Y', strtotime($r->assigned_date)) : '';
         $stability_d = (!empty($r->stability_date) && $r->stability_date !== '0000-00-00') ? date('d/m/Y', strtotime($r->stability_date)) : '';
-        $expiry_d = (!empty($r->stability_date) && $r->stability_date !== '0000-00-00') ? date('d/m/Y', strtotime(stabilityExpiryDate($r->stability_date))) : '';
+        $expiry_raw = stabilityRowExpiry($r);
+        $expiry_d = !empty($expiry_raw) ? date('d/m/Y', strtotime($expiry_raw)) : '';
         $approval_d = (!empty($r->approval_date) && $r->approval_date !== '0000-00-00') ? date('d/m/Y', strtotime($r->approval_date)) : '';
 
         $rows[] = [
@@ -682,18 +742,19 @@ if (isset($_GET['action']) && $id) {
         $approval_date = date('Y-m-d');
         $stability_date = $_POST['stability_date'] ?? date('Y-m-d');
         $validity_date = $_POST['validity_date'] ?? stabilityExpiryDate($stability_date);
+        $expiry_date = stabilityExpiryDate($stability_date);
 
         // Check if a new file is uploaded
         if (isset($_FILES['drawing_file']) && $_FILES['drawing_file']['error'] == 0) {
             // New file uploaded — upload and update
             $drawing_file = $ai_core->aiUpload($_FILES['drawing_file'], "uploads/stability/");
-            $sql = "UPDATE $table SET drawing_file='$drawing_file', status='Approved', approval_date='$approval_date', stability_date='$stability_date', validity_date='$validity_date' WHERE id='$id'";
+                $sql = "UPDATE $table SET drawing_file='$drawing_file', status='Approved', approval_date='$approval_date', stability_date='$stability_date', expiry_date='$expiry_date', validity_date='$validity_date' WHERE id='$id'";
         } else {
             // No new file — check if existing file in DB
             $existing = $ai_db->aiGetQueryObj("SELECT drawing_file FROM $table WHERE id='$id' LIMIT 1")[0] ?? null;
             if ($existing && !empty($existing->drawing_file)) {
                 // Keep existing file, just update validity date and status
-                $sql = "UPDATE $table SET status='Approved', approval_date='$approval_date', stability_date='$stability_date', validity_date='$validity_date' WHERE id='$id'";
+                $sql = "UPDATE $table SET status='Approved', approval_date='$approval_date', stability_date='$stability_date', expiry_date='$expiry_date', validity_date='$validity_date' WHERE id='$id'";
             } else {
                 echo json_encode(['status' => 'error', 'message' => 'Please select a file to upload.']);
                 exit;
@@ -707,6 +768,101 @@ if (isset($_GET['action']) && $id) {
         }
         exit;
     }
+}
+
+// --- HANDLE RENEW ---
+if (isset($_POST['btn_renew'])) {
+    if (!$ai_core->aiCheckPermission('stability', 'edit')) {
+        $_SESSION['error'] = "You do not have permission to renew stability records.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $renew_id = intval($_POST['renew_id'] ?? 0);
+    $new_stability = trim($_POST['new_stability_date'] ?? '');
+    $renew_remarks = addslashes(trim($_POST['renew_remarks'] ?? ''));
+    $new_stability_dt = DateTime::createFromFormat('Y-m-d', $new_stability);
+
+    if ($renew_id <= 0 || !$new_stability_dt || $new_stability_dt->format('Y-m-d') !== $new_stability) {
+        $_SESSION['error'] = "Please select a valid new stability date.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $res = $ai_db->aiGetQueryObj("SELECT * FROM $table WHERE id='$renew_id' " . getStabilityBranchWhere() . " LIMIT 1");
+    if (empty($res)) {
+        $_SESSION['error'] = "Stability record not found.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $row = $res[0];
+    if (!isStabilityRenewable($row)) {
+        $_SESSION['error'] = "Renewal is allowed only within 1 month before the expiry date.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $old_stability = (!empty($row->stability_date) && $row->stability_date != '0000-00-00') ? $row->stability_date : '';
+    $old_expiry = stabilityRowExpiry($row);
+    if ($old_stability !== '' && $new_stability <= $old_stability) {
+        $_SESSION['error'] = "New stability date must be after the current stability date.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $new_expiry = stabilityExpiryDate($new_stability);
+    $old_stability_sql = $old_stability !== '' ? "'$old_stability'" : "NULL";
+    $old_expiry_sql = !empty($old_expiry) ? "'$old_expiry'" : "NULL";
+    $admin_name = addslashes($_SESSION['username'] ?? 'Admin');
+    $current_logged_user_id = $_SESSION['id'] ?? '';
+
+    $update_sql = "UPDATE $table SET stability_date='$new_stability', expiry_date='$new_expiry', updated_by='$current_logged_user_id'";
+    if (!empty($row->validity_date) && $row->validity_date != '0000-00-00') {
+        $update_sql .= ", validity_date='$new_expiry'";
+        if ($row->status === 'Deactive') {
+            $update_sql .= ", status='Approved'";
+        }
+    }
+    $update_sql .= " WHERE id='$renew_id'";
+
+    $history_sql = "INSERT INTO tbl_stability_renewal_history SET stability_id='$renew_id', old_stability_date=$old_stability_sql, new_stability_date='$new_stability', old_expiry_date=$old_expiry_sql, new_expiry_date='$new_expiry', remarks='$renew_remarks', renewed_by='$admin_name'";
+
+    if ($ai_db->aiQuery($history_sql) && $ai_db->aiQuery($update_sql)) {
+        $_SESSION['success'] = "Stability renewed successfully. New expiry date: " . date('d M Y', strtotime($new_expiry));
+    } else {
+        $_SESSION['error'] = "Failed to renew stability: " . addslashes(mysqli_error($ai_conn));
+    }
+    $ai_core->aiGoPage($redirection_url);
+    exit;
+}
+
+// --- AJAX RENEWAL HISTORY ---
+if (isset($_POST['ajax_renew_history'])) {
+    header('Content-Type: application/json');
+    $history_id = intval($_POST['id'] ?? 0);
+    $owner = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$history_id' " . getStabilityBranchWhere() . " LIMIT 1");
+    if (empty($owner)) {
+        echo json_encode(['status' => 'error', 'message' => 'Record not found.']);
+        exit;
+    }
+
+    $history = $ai_db->aiGetQueryObj("SELECT * FROM tbl_stability_renewal_history WHERE stability_id='$history_id' ORDER BY id DESC");
+    $fmt = fn($d) => (!empty($d) && $d != '0000-00-00') ? date('d M Y', strtotime($d)) : '-';
+    $rows = [];
+    foreach ((array) $history as $h) {
+        $rows[] = [
+            'old_stability_date' => $fmt($h->old_stability_date),
+            'new_stability_date' => $fmt($h->new_stability_date),
+            'old_expiry_date' => $fmt($h->old_expiry_date),
+            'new_expiry_date' => $fmt($h->new_expiry_date),
+            'remarks' => htmlspecialchars($h->remarks),
+            'renewed_by' => htmlspecialchars($h->renewed_by),
+            'renewed_on' => date('d M Y h:i A', strtotime($h->created_at)),
+        ];
+    }
+    echo json_encode(['status' => 'success', 'history' => $rows]);
+    exit;
 }
 
 // --- FETCH DATA FOR EDIT/CHECK ---
@@ -787,6 +943,7 @@ if (isset($_POST['btn_submit'])) {
     $assigned_date = $_POST['assigned_date'];
     $submitted_date = $_POST['submitted_date'];
     $stability_date = $_POST['stability_date'];
+    $expiry_date = stabilityExpiryDate($stability_date);
     $approval_date = !empty($_POST['approval_date']) ? $_POST['approval_date'] : null;
     $validity_date = null;
 
@@ -816,10 +973,10 @@ if (isset($_POST['btn_submit'])) {
     $current_logged_user_id = $_SESSION['id'] ?? '';
 
     if ($mode === "add") {
-        $sql = "INSERT INTO $table SET company_name='$company_name', address='$address', email='$email', phone='$phone', load_type='$load_type', status='$status', assigned_date='$assigned_date', submitted_date='$submitted_date', stability_date='$stability_date', stability_file='$stability_file', drawing_file='$drawing_file', approval_date=" . ($approval_date ? "'$approval_date'" : "NULL") . ", validity_date=" . ($validity_date ? "'$validity_date'" : "NULL") . ", created_by='$current_logged_user_id'";
+        $sql = "INSERT INTO $table SET company_name='$company_name', address='$address', email='$email', phone='$phone', load_type='$load_type', status='$status', assigned_date='$assigned_date', submitted_date='$submitted_date', stability_date='$stability_date', expiry_date=" . ($expiry_date ? "'$expiry_date'" : "NULL") . ", stability_file='$stability_file', drawing_file='$drawing_file', approval_date=" . ($approval_date ? "'$approval_date'" : "NULL") . ", validity_date=" . ($validity_date ? "'$validity_date'" : "NULL") . ", created_by='$current_logged_user_id'";
         $msg = 1;
     } else {
-        $sql = "UPDATE $table SET company_name='$company_name', address='$address', email='$email', phone='$phone', load_type='$load_type', status='$status', assigned_date='$assigned_date', submitted_date='$submitted_date', stability_date='$stability_date', stability_file='$stability_file', drawing_file='$drawing_file', approval_date=" . ($approval_date ? "'$approval_date'" : "NULL") . ", validity_date=" . ($validity_date ? "'$validity_date'" : "NULL") . ", updated_by='$current_logged_user_id' WHERE id='$id'";
+        $sql = "UPDATE $table SET company_name='$company_name', address='$address', email='$email', phone='$phone', load_type='$load_type', status='$status', assigned_date='$assigned_date', submitted_date='$submitted_date', stability_date='$stability_date', expiry_date=" . ($expiry_date ? "'$expiry_date'" : "NULL") . ", stability_file='$stability_file', drawing_file='$drawing_file', approval_date=" . ($approval_date ? "'$approval_date'" : "NULL") . ", validity_date=" . ($validity_date ? "'$validity_date'" : "NULL") . ", updated_by='$current_logged_user_id' WHERE id='$id'";
         $msg = 2;
     }
 
@@ -910,7 +1067,7 @@ if ($mode === 'list') {
     $total_pages = ceil($total_records / $limit);
 
     $sql = "SELECT * FROM $table $where ORDER BY id DESC LIMIT $limit OFFSET $offset";
-    $list_data = $ai_db->aiGetQueryObj($sql);
+    $list_data = attachStabilityRenewCounts($ai_db->aiGetQueryObj($sql));
 
     // Stats (Filtered by Branch / User Access)
     $stat_branch_where = getStabilityBranchWhere();
@@ -1389,7 +1546,7 @@ include 'includes/sidebar.php';
                                                             <i class="ti ti-calendar-event me-1"></i>Stability: <?php echo date('d/m/Y', strtotime($row->stability_date)); ?>
                                                         </span>
                                                         <span class="small text-danger fw-bold mt-1">
-                                                            <i class="ti ti-calendar-x me-1"></i>Expiry: <?php echo date('d/m/Y', strtotime(stabilityExpiryDate($row->stability_date))); ?>
+                                                            <i class="ti ti-calendar-x me-1"></i>Expiry: <?php echo date('d/m/Y', strtotime(stabilityRowExpiry($row))); ?>
                                                         </span>
                                                     <?php else: ?>
                                                         <span class="text-muted small">—</span>
@@ -1408,6 +1565,16 @@ include 'includes/sidebar.php';
                                                         <a class="dropdown-item py-2"
                                                             href="stability_management.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                 class="ti ti-edit me-2"></i> Edit Record</a>
+                                                        <?php if (isStabilityRenewable($row)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                            onclick="openRenewModal(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->company_name), ENT_QUOTES); ?>', '<?php echo $row->stability_date; ?>', '<?php echo stabilityRowExpiry($row); ?>')"><i
+                                                                class="ti ti-refresh me-2 text-success"></i> Renew</a>
+                                                        <?php endif; ?>
+                                                        <?php endif; ?>
+                                                        <?php if ($row->renew_count > 0): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                            onclick="viewRenewHistory(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->company_name), ENT_QUOTES); ?>')"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Renewal History</a>
                                                         <?php endif; ?>
                                                         <?php if (!empty($row->stability_file)): ?>
                                                             <!-- <a class="dropdown-item py-2 text-info" href="javascript:void(0);"
@@ -1621,6 +1788,90 @@ include 'includes/sidebar.php';
                 <?php endforeach; ?>
             <?php endif; ?>
 
+            <!-- Renew Modal -->
+            <div class="modal fade" id="renewModal" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content border-0 shadow">
+                        <div class="modal-header py-3" style="background-color: rgba(40, 199, 111, 0.1);">
+                            <h5 class="modal-title d-flex align-items-center text-success">
+                                <i class="ti ti-refresh me-2 fs-20"></i>Renew Stability
+                            </h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <form action="stability_management.php" method="POST">
+                            <input type="hidden" name="renew_id" id="renew_id">
+                            <div class="modal-body p-4">
+                                <p class="mb-3"><span class="text-muted">Company:</span> <strong id="renew_company"></strong></p>
+                                <div class="row g-3 mb-3">
+                                    <div class="col-6">
+                                        <label class="form-label">Current Stability Date</label>
+                                        <input type="text" id="renew_current_stability" class="form-control" readonly>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label">Current Expiry Date</label>
+                                        <input type="text" id="renew_current_expiry" class="form-control" readonly>
+                                    </div>
+                                </div>
+                                <div class="row g-3 mb-3">
+                                    <div class="col-6">
+                                        <label class="form-label">New Stability Date <span class="text-danger">*</span></label>
+                                        <input type="date" name="new_stability_date" id="new_stability_date" class="form-control" required
+                                            onchange="document.getElementById('renew_new_expiry').value = formatDisplayDate(calcStabilityExpiry(this.value));">
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label">New Expiry Date</label>
+                                        <input type="text" id="renew_new_expiry" class="form-control bg-light" readonly placeholder="Auto (+5 Years)">
+                                    </div>
+                                </div>
+                                <div class="mb-0">
+                                    <label class="form-label">Remarks</label>
+                                    <input type="text" name="renew_remarks" class="form-control" placeholder="Optional">
+                                </div>
+                            </div>
+                            <div class="modal-footer bg-light border-0">
+                                <button type="button" class="btn btn-white border" data-bs-dismiss="modal">Cancel</button>
+                                <button type="submit" name="btn_renew" class="btn btn-success px-4">
+                                    <i class="ti ti-check me-1"></i>Renew
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Renewal History Modal -->
+            <div class="modal fade" id="renewHistoryModal" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered modal-xl">
+                    <div class="modal-content border-0 shadow">
+                        <div class="modal-header py-3">
+                            <h5 class="modal-title d-flex align-items-center">
+                                <i class="ti ti-history me-2 fs-20"></i>Renewal History - <span id="history_company" class="ms-1"></span>
+                            </h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body p-0">
+                            <div class="table-responsive">
+                                <table class="table table-hover align-middle mb-0">
+                                    <thead class="bg-light">
+                                        <tr>
+                                            <th class="ps-4">#</th>
+                                            <th>Old Stability Date</th>
+                                            <th>Old Expiry Date</th>
+                                            <th>New Stability Date</th>
+                                            <th>New Expiry Date</th>
+                                            <th>Remarks</th>
+                                            <th>Renewed By</th>
+                                            <th class="pe-4">Renewed On</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="historyBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
         <?php elseif ($mode == 'add' || $mode == 'edit'): ?>
             <div class="form-header-bar">
                 <nav>
@@ -1704,8 +1955,15 @@ include 'includes/sidebar.php';
                         <!-- Stability Date -->
                         <div class="col-md-3">
                             <label class="form-label">Stability Date <span class="text-danger">*</span></label>
-                            <input type="date" name="stability_date" class="form-control" required
-                                value="<?php echo $data->stability_date ?? ''; ?>">
+                            <input type="date" name="stability_date" id="stability_date" class="form-control" required
+                                value="<?php echo $data->stability_date ?? ''; ?>" onchange="updateStabilityExpiry(this.value)">
+                        </div>
+
+                        <!-- Expiry Date -->
+                        <div class="col-md-3">
+                            <label class="form-label">Expiry Date <small class="text-muted">(Auto +5 Years from Stability Date)</small></label>
+                            <input type="date" name="expiry_date" id="expiry_date" class="form-control bg-light" readonly
+                                value="<?php echo stabilityExpiryDate($data->stability_date ?? ''); ?>">
                         </div>
 
                         <!-- Submitted Date (Hidden) -->
@@ -1762,6 +2020,88 @@ include 'includes/sidebar.php';
         <?php endif; ?>
 
         <script>
+            // Mirrors stabilityExpiryDate(): stability date + 5 years - 1 day
+            function updateStabilityExpiry(stabilityDate) {
+                const expiryField = document.getElementById('expiry_date');
+                if (!expiryField) return;
+                if (!stabilityDate) {
+                    expiryField.value = '';
+                    return;
+                }
+                const d = new Date(stabilityDate + 'T00:00:00');
+                d.setFullYear(d.getFullYear() + 5);
+                d.setDate(d.getDate() - 1);
+                const pad = n => String(n).padStart(2, '0');
+                expiryField.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+            }
+
+            function calcStabilityExpiry(stabilityDate) {
+                if (!stabilityDate) return '';
+                const d = new Date(stabilityDate + 'T00:00:00');
+                d.setFullYear(d.getFullYear() + 5);
+                d.setDate(d.getDate() - 1);
+                const pad = n => String(n).padStart(2, '0');
+                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+            }
+
+            function formatDisplayDate(ymd) {
+                if (!ymd || ymd === '0000-00-00') return '-';
+                const d = new Date(ymd + 'T00:00:00');
+                return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+            }
+
+            function openRenewModal(id, company, stabilityDate, expiryDate) {
+                document.getElementById('renew_id').value = id;
+                document.getElementById('renew_company').textContent = company;
+                document.getElementById('renew_current_stability').value = formatDisplayDate(stabilityDate);
+                document.getElementById('renew_current_expiry').value = formatDisplayDate(expiryDate);
+                const newDate = document.getElementById('new_stability_date');
+                newDate.value = '';
+                newDate.min = '';
+                if (stabilityDate && stabilityDate !== '0000-00-00') {
+                    const next = new Date(stabilityDate + 'T00:00:00');
+                    next.setDate(next.getDate() + 1);
+                    const pad = n => String(n).padStart(2, '0');
+                    newDate.min = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(next.getDate())}`;
+                }
+                document.getElementById('renew_new_expiry').value = '';
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('renewModal')).show();
+            }
+
+            function viewRenewHistory(id, company) {
+                const body = document.getElementById('historyBody');
+                document.getElementById('history_company').textContent = company;
+                body.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">Loading...</td></tr>';
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('renewHistoryModal')).show();
+
+                const formData = new FormData();
+                formData.append('ajax_renew_history', '1');
+                formData.append('id', id);
+                fetch('stability_management.php', { method: 'POST', body: formData })
+                    .then(r => r.json())
+                    .then(res => {
+                        if (res.status !== 'success') {
+                            body.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-danger">' + res.message + '</td></tr>';
+                            return;
+                        }
+                        if (!res.history.length) {
+                            body.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">No renewal history found.</td></tr>';
+                            return;
+                        }
+                        body.innerHTML = res.history.map((h, i) => `
+                            <tr>
+                                <td class="ps-4">${i + 1}</td>
+                                <td>${h.old_stability_date}</td>
+                                <td>${h.old_expiry_date}</td>
+                                <td>${h.new_stability_date}</td>
+                                <td><span class="text-success fw-semibold">${h.new_expiry_date}</span></td>
+                                <td>${h.remarks || '-'}</td>
+                                <td>${h.renewed_by}</td>
+                                <td class="pe-4">${h.renewed_on}</td>
+                            </tr>`).join('');
+                    });
+            }
+
             function handleCompanyChange(select) {
                 const selectedOption = select.options[select.selectedIndex];
                 if (selectedOption && selectedOption.value !== "") {

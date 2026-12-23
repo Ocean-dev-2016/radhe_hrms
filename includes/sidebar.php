@@ -376,10 +376,11 @@ function hasPerm($module, $action = 'view')
                                         class="<?= ($current_page == 'user_role_work_log.php') ? 'active' : '' ?>"><i
                                             class="ti ti-briefcase"></i><span>User Role Work</span></a></li>
                             <?php endif; ?>
-                            <!-- <?php if ($user_type === 'admin' || hasPerm('renewal_logs')): ?>
-                        <li><a href="renewal_log.php"
-                                 class="<?= ($current_page == 'renewal_log.php') ? 'active' : '' ?>">Renewal Log</a></li>
-                        <?php endif; ?> -->
+                            <?php if ($user_type === 'admin' || hasPerm('renewal_logs')): ?>
+                                <li><a href="renewal_log.php"
+                                        class="<?= ($current_page == 'renewal_log.php') ? 'active' : '' ?>"><i
+                                            class="ti ti-mail"></i><span>Renewal Log</span></a></li>
+                            <?php endif; ?>
                         </ul>
                     </li>
                 <?php endif; ?>
