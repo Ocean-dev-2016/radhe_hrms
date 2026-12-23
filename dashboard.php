@@ -34,6 +34,54 @@ if ($total_all > 0) {
     $dsc_per = 34;
 }
 
+// --- CURRENT MONTH EXPIRIES (DSC + Stability) ---
+$month_start = date('Y-m-01');
+$month_end = date('Y-m-t');
+$today = date('Y-m-d');
+$can_view_dsc = $ai_core->aiCheckPermission('dsc');
+$can_view_stability = $ai_core->aiCheckPermission('stability');
+$expiry_sections = [];
+
+if ($can_view_dsc) {
+    $dsc_expiring = $ai_db->aiGetQueryObj("
+        SELECT id, entity_name AS name, certification_name, email, phone,
+               dsc_date AS expiry, DATEDIFF(dsc_date, '$today') AS days_left
+        FROM tbl_dsc
+        WHERE dsc_date BETWEEN '$month_start' AND '$month_end'
+        ORDER BY dsc_date ASC
+    ");
+    $expiry_sections[] = ['title' => 'DSC Expiring This Month', 'icon' => 'ti-signature', 'color' => 'warning', 'link' => 'dsc.php', 'rows' => $dsc_expiring, 'is_dsc' => true];
+}
+
+if ($can_view_stability) {
+    if (empty($ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_stability` LIKE 'expiry_date'"))) {
+        $ai_db->aiQuery("ALTER TABLE `tbl_stability` ADD COLUMN `expiry_date` DATE DEFAULT NULL AFTER `stability_date`");
+    }
+    $stability_expiry_sql = "IF(expiry_date IS NOT NULL AND expiry_date != '0000-00-00', expiry_date, DATE_SUB(DATE_ADD(stability_date, INTERVAL 5 YEAR), INTERVAL 1 DAY))";
+    $stability_expiring = $ai_db->aiGetQueryObj("
+        SELECT * FROM (
+            SELECT id, company_name AS name, email, phone,
+                   $stability_expiry_sql AS expiry,
+                   DATEDIFF($stability_expiry_sql, '$today') AS days_left
+            FROM tbl_stability
+            WHERE (expiry_date IS NOT NULL AND expiry_date != '0000-00-00')
+               OR (stability_date IS NOT NULL AND stability_date != '0000-00-00')
+        ) s
+        WHERE expiry BETWEEN '$month_start' AND '$month_end'
+        ORDER BY expiry ASC
+    ");
+    $expiry_sections[] = ['title' => 'Stability Expiring This Month', 'icon' => 'ti-building-skyscraper', 'color' => 'info', 'link' => 'stability_management.php', 'rows' => $stability_expiring, 'is_dsc' => false];
+}
+
+function expiryBadge($days_left)
+{
+    $days_left = (int) $days_left;
+    if ($days_left < 0) return '<span class="badge bg-soft-danger text-danger rounded-pill px-3">Expired ' . abs($days_left) . 'd ago</span>';
+    if ($days_left === 0) return '<span class="badge bg-danger rounded-pill px-3">Expires Today</span>';
+    if ($days_left <= 7) return '<span class="badge bg-soft-warning text-warning rounded-pill px-3">' . $days_left . ' day(s) left</span>';
+    return '<span class="badge bg-soft-success text-success rounded-pill px-3">' . $days_left . ' day(s) left</span>';
+}
+
 include 'includes/header.php';
 include 'includes/sidebar.php';
 ?>
@@ -141,6 +189,64 @@ include 'includes/sidebar.php';
                 </div>
             </div>
         </div>
+
+        <!-- Current Month Expiries -->
+        <?php if (!empty($expiry_sections)): ?>
+        <div class="row g-4 mb-4">
+            <?php foreach ($expiry_sections as $sec): ?>
+            <div class="<?php echo count($expiry_sections) > 1 ? 'col-xl-6' : 'col-12'; ?>">
+                <div class="card border-0 shadow-sm rounded-4 h-100 overflow-hidden">
+                    <div class="card-header bg-white border-bottom-0 py-4 px-4 d-flex align-items-center justify-content-between">
+                        <div class="d-flex align-items-center">
+                            <div class="bg-soft-<?php echo $sec['color']; ?> p-2 rounded-3 me-3">
+                                <i class="ti <?php echo $sec['icon']; ?> fs-22 text-<?php echo $sec['color']; ?>"></i>
+                            </div>
+                            <div>
+                                <h5 class="fw-bold mb-0 text-dark"><?php echo $sec['title']; ?></h5>
+                                <p class="text-muted small mb-0"><?php echo date('F Y'); ?> &middot; <?php echo count((array) $sec['rows']); ?> record(s)</p>
+                            </div>
+                        </div>
+                        <a href="<?php echo $sec['link']; ?>" class="btn btn-soft-primary btn-sm px-3 rounded-pill fw-bold">View All</a>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="bg-light">
+                                    <tr>
+                                        <th class="ps-4 border-0"><?php echo $sec['is_dsc'] ? 'Entity / Certificate' : 'Company'; ?></th>
+                                        <th class="border-0">Contact</th>
+                                        <th class="border-0">Expiry Date</th>
+                                        <th class="text-end pe-4 border-0">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php if (empty($sec['rows'])): ?>
+                                        <tr><td colspan="4" class="text-center py-5 text-muted">No expiries this month.</td></tr>
+                                    <?php else: foreach ($sec['rows'] as $r): ?>
+                                        <tr>
+                                            <td class="ps-4">
+                                                <span class="fw-bold text-dark d-block"><?php echo htmlspecialchars($r->name ?? ''); ?></span>
+                                                <?php if ($sec['is_dsc'] && !empty($r->certification_name)): ?>
+                                                    <small class="text-muted"><?php echo htmlspecialchars($r->certification_name); ?></small>
+                                                <?php endif; ?>
+                                            </td>
+                                            <td>
+                                                <small class="d-block text-primary"><?php echo htmlspecialchars($r->email ?? ''); ?></small>
+                                                <small class="text-muted"><?php echo htmlspecialchars($r->phone ?? ''); ?></small>
+                                            </td>
+                                            <td class="fw-medium text-dark"><?php echo date('d M Y', strtotime($r->expiry)); ?></td>
+                                            <td class="text-end pe-4"><?php echo expiryBadge($r->days_left); ?></td>
+                                        </tr>
+                                    <?php endforeach; endif; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
 
         <div class="row g-4 mb-4">
             <!-- Service Analytics Chart -->
@@ -306,6 +412,10 @@ include 'includes/sidebar.php';
 
     .bg-soft-success {
         background: rgba(16, 185, 129, 0.1);
+    }
+
+    .bg-soft-danger {
+        background: rgba(239, 68, 68, 0.1);
     }
 
     .bg-soft-purple {

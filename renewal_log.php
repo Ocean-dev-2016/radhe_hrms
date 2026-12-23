@@ -12,16 +12,12 @@ if (isset($_POST['ajax_fetch'])) {
     $where = " WHERE 1=1";
     $status_filter = $_POST['status_filter'] ?? '';
     $policy_filter = $_POST['policy_filter'] ?? '';
-    $reminder_filter = $_POST['reminder_filter'] ?? '';
-    
     $page = isset($_POST['page']) ? intval($_POST['page']) : 1;
     $limit = 10;
     $offset = ($page - 1) * $limit;
 
     if (!empty($status_filter)) $where .= " AND status = '$status_filter'";
     if (!empty($policy_filter)) $where .= " AND policy_type = '$policy_filter'";
-    if (!empty($reminder_filter)) $where .= " AND reminder_type = '$reminder_filter'";
-
     $total_res = $ai_db->aiGetQueryObj("SELECT COUNT(*) as total FROM $table $where");
     $total_records = $total_res[0]->total;
     $total_pages = ceil($total_records / $limit);
@@ -144,25 +140,14 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
                             <label class="form-label small fw-bold text-muted mb-1">Policy Type:</label>
                             <select name="policy_filter" class="form-select">
                                 <option value="">All Types</option>
-                                <option value="Factory Quotation Status">Factory Quotation Status</option>
                                 <option value="DSC">DSC</option>
                                 <option value="Stability">Stability</option>
-                                <option value="Labour License">Labour License</option>
                             </select>
                         </div>
-                        <div class="col-md-2">
-                            <label class="form-label small fw-bold text-muted mb-1">Reminder Type:</label>
-                            <select name="reminder_filter" class="form-select">
-                                <option value="">All Types</option>
-                                <option value="EMAIL">EMAIL</option>
-                                <option value="SMS">SMS</option>
-                                <option value="WHATSAPP">WHATSAPP</option>
-                            </select>
-                        </div>
-                        <div class="col-md-2">
+                        <div class="col-md-3">
                             <button type="button" onclick="loadData(1)" class="btn btn-filter-standard w-100"><i class="ti ti-refresh me-1"></i> Filter</button>
                         </div>
-                        <div class="col-md-2">
+                        <div class="col-md-3">
                             <button type="button" onclick="resetFilters()" class="btn btn-premium-reset w-100">
                                 <i class="ti ti-refresh"></i> Reset
                             </button>
