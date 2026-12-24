@@ -46,7 +46,9 @@ if (empty($ai_db->aiGetQueryObj("SHOW COLUMNS FROM `tbl_stability` LIKE 'expiry_
 
 $weekly_days = [30, 23, 16];
 $daily_from_days = 7;
-$office_email = '';
+$office_email = 'radheconsultancy17@yahoo.com';
+$office_phone_dsc = '+919913014575';
+$office_phone_stability = '+918154014575';
 
 $mailer = new RadheMailer();
 $today = date('Y-m-d');
@@ -87,8 +89,6 @@ function sendExpiryReminders($list, $policy_type, $id_col, $build_mail)
         $days_text = $days_left === 0 ? 'expires today' : "{$days_left} day(s) left";
         [$subject, $message] = $build_mail($row, $days_text, $expiry_fmt);
 
-        $row->email = 'radheconsultancy17@yahoo.com ';
-
         $ok = $mailer->sendMail([trim($row->email), $office_email], $subject, $message);
         $status = $ok ? 'Successful' : 'Failed';
         $ok ? $stats['sent']++ : $stats['failed']++;
@@ -109,16 +109,22 @@ function sendExpiryReminders($list, $policy_type, $id_col, $build_mail)
 
 // ---------- DSC ----------
 $dsc_list = $ai_db->aiGetQueryObj("
-    SELECT id, entity_name AS name, certification_name, email,
-           dsc_date AS expiry,
-           DATEDIFF(dsc_date, '$today') AS days_left
-    FROM tbl_dsc
-    WHERE dsc_date IS NOT NULL AND dsc_date != '0000-00-00'
-      AND email IS NOT NULL AND email != ''
-      AND DATEDIFF(dsc_date, '$today') BETWEEN 0 AND 30
+    SELECT d.id, d.entity_name AS name, d.certification_name, d.email,
+           d.dsc_date AS expiry,
+           DATEDIFF(d.dsc_date, '$today') AS days_left
+    FROM tbl_dsc d
+    WHERE d.dsc_date IS NOT NULL AND d.dsc_date != '0000-00-00'
+      AND d.email IS NOT NULL AND d.email != ''
+      AND DATEDIFF(d.dsc_date, '$today') BETWEEN 0 AND 30
+      AND EXISTS (
+          SELECT 1 FROM tbl_vendors_companies c
+          WHERE TRIM(c.company_name) = TRIM(d.entity_name)
+            AND TRIM(c.email) = TRIM(d.email)
+            AND c.status = 'active'
+      )
 ");
 
-$dsc_stats = sendExpiryReminders($dsc_list, 'DSC', 'dsc_id', function ($row, $days_text, $expiry_fmt) {
+$dsc_stats = sendExpiryReminders($dsc_list, 'DSC', 'dsc_id', function ($row, $days_text, $expiry_fmt) use ($office_phone_dsc) {
     $entity = htmlspecialchars($row->name ?? '');
     $cert = htmlspecialchars($row->certification_name ?? '');
     $subject = "DSC Expiry Reminder - {$row->certification_name} ({$days_text})";
@@ -126,7 +132,7 @@ $dsc_stats = sendExpiryReminders($dsc_list, 'DSC', 'dsc_id', function ($row, $da
         . "This is a reminder that the Digital Signature Certificate (DSC) of <b>{$cert}</b> "
         . "will expire on <b>{$expiry_fmt}</b> ({$days_text}).<br><br>"
         . "Please contact us at the earliest to renew your DSC.<br><br>"
-        . "Regards,<br>Radhe Consultancy";
+        . "Regards,<br>Radhe Consultancy<br>". $office_phone_dsc;
     return [$subject, $message];
 });
 
@@ -147,14 +153,14 @@ $stability_list = $ai_db->aiGetQueryObj("
     WHERE days_left BETWEEN 0 AND 30
 ");
 
-$stability_stats = sendExpiryReminders($stability_list, 'Stability', 'stability_id', function ($row, $days_text, $expiry_fmt) {
+$stability_stats = sendExpiryReminders($stability_list, 'Stability', 'stability_id', function ($row, $days_text, $expiry_fmt) use ($office_phone_stability) {
     $company = htmlspecialchars($row->name ?? '');
     $subject = "Stability Certificate Expiry Reminder - {$row->name} ({$days_text})";
     $message = "Dear {$company},<br><br>"
         . "This is a reminder that your <b>Stability Certificate</b> "
         . "will expire on <b>{$expiry_fmt}</b> ({$days_text}).<br><br>"
         . "Please contact us at the earliest to renew your Stability Certificate.<br><br>"
-        . "Regards,<br>Radhe Consultancy";
+        . "Regards,<br>Radhe Consultancy <br>". $office_phone_stability;
     return [$subject, $message];
 });
 
