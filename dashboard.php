@@ -1,4 +1,7 @@
 <?php
+ini_set('display_errors', 1);
+ini_set('display_startup_errors', 1);
+error_reporting(E_ALL);
 include 'root/config.php';
 $ai_core->aiCheckLogin();
 
@@ -201,60 +204,63 @@ include 'includes/sidebar.php';
 
         <!-- Current Month Expiries -->
         <?php if (!empty($expiry_sections)): ?>
-        <div class="row g-4 mb-4">
-            <?php foreach ($expiry_sections as $sec): ?>
-            <div class="<?php echo count($expiry_sections) > 1 ? 'col-xl-6' : 'col-12'; ?>">
-                <div class="card border-0 shadow-sm rounded-4 h-100 overflow-hidden">
-                    <div class="card-header bg-white border-bottom-0 py-4 px-4 d-flex align-items-center justify-content-between">
-                        <div class="d-flex align-items-center">
-                            <div class="bg-soft-<?php echo $sec['color']; ?> p-2 rounded-3 me-3">
-                                <i class="ti <?php echo $sec['icon']; ?> fs-22 text-<?php echo $sec['color']; ?>"></i>
+            <div class="row g-4 mb-4">
+                <?php foreach ($expiry_sections as $sec): ?>
+                    <div class="<?php echo count($expiry_sections) > 1 ? 'col-xl-6' : 'col-12'; ?>">
+                        <div class="card border-0 shadow-sm rounded-4 h-100 overflow-hidden">
+                            <div class="card-header bg-white border-bottom-0 py-4 px-4 d-flex align-items-center justify-content-between">
+                                <div class="d-flex align-items-center">
+                                    <div class="bg-soft-<?php echo $sec['color']; ?> p-2 rounded-3 me-3">
+                                        <i class="ti <?php echo $sec['icon']; ?> fs-22 text-<?php echo $sec['color']; ?>"></i>
+                                    </div>
+                                    <div>
+                                        <h5 class="fw-bold mb-0 text-dark"><?php echo $sec['title']; ?></h5>
+                                        <p class="text-muted small mb-0"><?php echo date('F Y'); ?> &middot; <?php echo count((array) $sec['rows']); ?> record(s)</p>
+                                    </div>
+                                </div>
+                                <a href="<?php echo $sec['link']; ?>" class="btn btn-soft-primary btn-sm px-3 rounded-pill fw-bold">View All</a>
                             </div>
-                            <div>
-                                <h5 class="fw-bold mb-0 text-dark"><?php echo $sec['title']; ?></h5>
-                                <p class="text-muted small mb-0"><?php echo date('F Y'); ?> &middot; <?php echo count((array) $sec['rows']); ?> record(s)</p>
+                            <div class="card-body p-0">
+                                <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                                    <table class="table table-hover align-middle mb-0">
+                                        <thead class="bg-light">
+                                            <tr>
+                                                <th class="ps-4 border-0"><?php echo $sec['is_dsc'] ? 'Entity / Certificate' : 'Company'; ?></th>
+                                                <th class="border-0">Contact</th>
+                                                <th class="border-0">Expiry Date</th>
+                                                <th class="text-end pe-4 border-0">Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php if (empty($sec['rows'])): ?>
+                                                <tr>
+                                                    <td colspan="4" class="text-center py-5 text-muted">No expiries this month.</td>
+                                                </tr>
+                                                <?php else: foreach ($sec['rows'] as $r): ?>
+                                                    <tr>
+                                                        <td class="ps-4">
+                                                            <span class="fw-bold text-dark d-block"><?php echo htmlspecialchars($r->name ?? ''); ?></span>
+                                                            <?php if ($sec['is_dsc'] && !empty($r->certification_name)): ?>
+                                                                <small class="text-muted"><?php echo htmlspecialchars($r->certification_name); ?></small>
+                                                            <?php endif; ?>
+                                                        </td>
+                                                        <td>
+                                                            <small class="d-block text-primary"><?php echo htmlspecialchars($r->email ?? ''); ?></small>
+                                                            <small class="text-muted"><?php echo htmlspecialchars($r->phone ?? ''); ?></small>
+                                                        </td>
+                                                        <td class="fw-medium text-dark"><?php echo date('d M Y', strtotime($r->expiry)); ?></td>
+                                                        <td class="text-end pe-4"><?php echo expiryBadge($r->days_left); ?></td>
+                                                    </tr>
+                                            <?php endforeach;
+                                            endif; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
                             </div>
                         </div>
-                        <a href="<?php echo $sec['link']; ?>" class="btn btn-soft-primary btn-sm px-3 rounded-pill fw-bold">View All</a>
                     </div>
-                    <div class="card-body p-0">
-                        <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
-                            <table class="table table-hover align-middle mb-0">
-                                <thead class="bg-light">
-                                    <tr>
-                                        <th class="ps-4 border-0"><?php echo $sec['is_dsc'] ? 'Entity / Certificate' : 'Company'; ?></th>
-                                        <th class="border-0">Contact</th>
-                                        <th class="border-0">Expiry Date</th>
-                                        <th class="text-end pe-4 border-0">Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <?php if (empty($sec['rows'])): ?>
-                                        <tr><td colspan="4" class="text-center py-5 text-muted">No expiries this month.</td></tr>
-                                    <?php else: foreach ($sec['rows'] as $r): ?>
-                                        <tr>
-                                            <td class="ps-4">
-                                                <span class="fw-bold text-dark d-block"><?php echo htmlspecialchars($r->name ?? ''); ?></span>
-                                                <?php if ($sec['is_dsc'] && !empty($r->certification_name)): ?>
-                                                    <small class="text-muted"><?php echo htmlspecialchars($r->certification_name); ?></small>
-                                                <?php endif; ?>
-                                            </td>
-                                            <td>
-                                                <small class="d-block text-primary"><?php echo htmlspecialchars($r->email ?? ''); ?></small>
-                                                <small class="text-muted"><?php echo htmlspecialchars($r->phone ?? ''); ?></small>
-                                            </td>
-                                            <td class="fw-medium text-dark"><?php echo date('d M Y', strtotime($r->expiry)); ?></td>
-                                            <td class="text-end pe-4"><?php echo expiryBadge($r->days_left); ?></td>
-                                        </tr>
-                                    <?php endforeach; endif; ?>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
+                <?php endforeach; ?>
             </div>
-            <?php endforeach; ?>
-        </div>
         <?php endif; ?>
 
         <div class="row g-4 mb-4">
@@ -350,7 +356,7 @@ include 'includes/sidebar.php';
                                         echo '<tr><td colspan="6" class="text-center py-5 text-muted">No recent records found. Start adding policies to see them here.</td></tr>';
                                     } else {
                                         foreach ($recent_tx as $tx) {
-                                            ?>
+                                    ?>
                                             <tr class="transition-all">
                                                 <td class="ps-4">
                                                     <div class="d-flex align-items-center">
@@ -381,7 +387,7 @@ include 'includes/sidebar.php';
                                                             class="ti ti-eye text-muted"></i></button>
                                                 </td>
                                             </tr>
-                                            <?php
+                                    <?php
                                         }
                                     }
                                     ?>
@@ -452,7 +458,7 @@ include 'includes/sidebar.php';
 </style>
 
 <script>
-    document.addEventListener("DOMContentLoaded", function () {
+    document.addEventListener("DOMContentLoaded", function() {
         // Business Overview Chart (Area)
         var overviewOptions = {
             series: [{
@@ -462,26 +468,78 @@ include 'includes/sidebar.php';
                 name: 'Compliance',
                 data: [11, 32, 45, 32, 34, 52, 41]
             }],
-            chart: { height: 380, type: 'area', toolbar: { show: false }, fontFamily: 'Inter, sans-serif' },
+            chart: {
+                height: 380,
+                type: 'area',
+                toolbar: {
+                    show: false
+                },
+                fontFamily: 'Inter, sans-serif'
+            },
             colors: ['#1f4f9c', '#0ea5e9'],
-            dataLabels: { enabled: false },
-            stroke: { curve: 'smooth', width: 2.5 },
-            fill: { type: 'gradient', gradient: { shadeIntensity: 1, opacityFrom: 0.3, opacityTo: 0.05, stops: [0, 90, 100] } },
-            xaxis: { categories: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], axisBorder: { show: false } },
-            grid: { borderColor: '#f1f1f1', strokeDashArray: 4 },
-            legend: { position: 'top', horizontalAlign: 'right' }
+            dataLabels: {
+                enabled: false
+            },
+            stroke: {
+                curve: 'smooth',
+                width: 2.5
+            },
+            fill: {
+                type: 'gradient',
+                gradient: {
+                    shadeIntensity: 1,
+                    opacityFrom: 0.3,
+                    opacityTo: 0.05,
+                    stops: [0, 90, 100]
+                }
+            },
+            xaxis: {
+                categories: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+                axisBorder: {
+                    show: false
+                }
+            },
+            grid: {
+                borderColor: '#f1f1f1',
+                strokeDashArray: 4
+            },
+            legend: {
+                position: 'top',
+                horizontalAlign: 'right'
+            }
         };
         new ApexCharts(document.querySelector("#business-overview-chart"), overviewOptions).render();
 
         // Service Donut Chart
         var donutOptions = {
             series: [<?php echo $ins_per; ?>, <?php echo $comp_per; ?>, <?php echo $dsc_per; ?>],
-            chart: { type: 'donut', height: 300 },
+            chart: {
+                type: 'donut',
+                height: 300
+            },
             labels: ['Insurance', 'Compliance', 'DSC'],
             colors: ['#1f4f9c', '#0ea5e9', '#f59e0b'],
-            plotOptions: { pie: { donut: { size: '75%', labels: { show: true, total: { show: true, label: 'Services', fontWeight: 600 } } } } },
-            dataLabels: { enabled: false },
-            legend: { show: false }
+            plotOptions: {
+                pie: {
+                    donut: {
+                        size: '75%',
+                        labels: {
+                            show: true,
+                            total: {
+                                show: true,
+                                label: 'Services',
+                                fontWeight: 600
+                            }
+                        }
+                    }
+                }
+            },
+            dataLabels: {
+                enabled: false
+            },
+            legend: {
+                show: false
+            }
         };
         new ApexCharts(document.querySelector("#service-donut-chart"), donutOptions).render();
     });
