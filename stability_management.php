@@ -30,53 +30,10 @@ $redirection_url = "stability_management.php";
 
 // --- ROLE & USER RESTRICTION HELPER ---
 function getStabilityBranchWhere($table_alias = '') {
-    global $ai_db;
-    $user_type = $_SESSION['user_type'] ?? '';
-    if ($user_type === 'admin') {
-        return ""; // Admin can view all records
-    }
-
-    $user_id = intval($_SESSION['id'] ?? 0);
-    $user_role = $_SESSION['role'] ?? '';
-    $user_branch = trim($_SESSION['branch'] ?? '');
-
-    // Stability Maker role handled if needed
-    if ($user_role === 'Stability Maker') {
-        return "";
-    }
-
     $prefix = $table_alias ? "$table_alias." : "";
-
-    // If logged-in user has a specific branch (e.g. Rajkot, Morbi, Ahmedabad)
-    if (!empty($user_branch) && strtolower($user_branch) !== 'all') {
-        $user_branch_esc = addslashes($user_branch);
-        $branch_obj = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_branches WHERE name='$user_branch_esc' LIMIT 1");
-        $branch_id = !empty($branch_obj) ? $branch_obj[0]->id : 0;
-
-        $branch_subquery_name = "SELECT company_name FROM tbl_vendors_companies WHERE (office_branch='$user_branch_esc'";
-        if ($branch_id > 0) {
-            $branch_subquery_name .= " OR office_branch='$branch_id'";
-        }
-        $branch_subquery_name .= ") AND company_name != '' AND company_name IS NOT NULL";
-
-        $conditions = [];
-        $conditions[] = "({$prefix}company_name != '' AND {$prefix}company_name IS NOT NULL AND {$prefix}company_name IN ($branch_subquery_name))";
-
-        // Also allow if created_by / updated_by is this user
-        if ($user_id > 0) {
-            $conditions[] = "{$prefix}created_by = '$user_id'";
-            $conditions[] = "{$prefix}updated_by = '$user_id'";
-        }
-
-        return " AND (" . implode(" OR ", $conditions) . ")";
-    }
-
-    // Default for user without specific branch: show records created or updated by this user
-    if ($user_id > 0) {
-        return " AND ({$prefix}created_by = '$user_id' OR {$prefix}updated_by = '$user_id')";
-    }
-
-    return " AND 1=0";
+    $branch_sql = dataScopeOfficeBranchSql('office_branch');
+    $branch_filter = "({$prefix}company_name != '' AND {$prefix}company_name IS NOT NULL AND {$prefix}company_name IN (SELECT company_name FROM tbl_vendors_companies WHERE $branch_sql AND company_name != '' AND company_name IS NOT NULL))";
+    return dataScopeEmployeeOrBranchWhere($table_alias, $branch_filter);
 }
 
 function stabilityExpiryDate($baseDate)
@@ -890,18 +847,7 @@ if (isset($_SESSION['old_post'])) {
 }
 
 // Fetch Active Companies for Dynamic Select2 (Filtered by Branch for non-admin)
-$comp_where = " WHERE status='active'";
-$u_branch = trim($_SESSION['branch'] ?? '');
-if (isset($_SESSION['user_type']) && $_SESSION['user_type'] !== 'admin' && !empty($u_branch) && strtolower($u_branch) !== 'all') {
-    $u_branch_esc = addslashes($u_branch);
-    $b_obj = $ai_db->aiGetQueryObj("SELECT id FROM tbl_branches WHERE name='$u_branch_esc' LIMIT 1");
-    $b_id = !empty($b_obj) ? $b_obj[0]->id : 0;
-    $comp_where .= " AND (office_branch='$u_branch_esc'";
-    if ($b_id > 0) {
-        $comp_where .= " OR office_branch='$b_id'";
-    }
-    $comp_where .= ")";
-}
+$comp_where = " WHERE status='active'" . dataScopeCompanyWhere();
 $companies = $ai_db->aiGetQueryObj("SELECT company_name, phone, email, address FROM tbl_vendors_companies $comp_where ORDER BY company_name ASC");
 if (empty($companies)) {
     $companies = [];
@@ -934,6 +880,9 @@ $ai_db->aiQuery("UPDATE $table SET status='Deactive' WHERE (validity_date IS NOT
 
 // --- HANDLE POST ACTIONS ---
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getStabilityBranchWhere(), $redirection_url, "You do not have permission to update this stability record.");
+    }
     $company_name = addslashes($_POST['company_name']);
     $address = addslashes($_POST['address']);
     $email = addslashes($_POST['email']);
@@ -970,8 +919,11 @@ if (isset($_POST['btn_submit'])) {
         exit;
     }
 
+    dataScopeRequireCompany($redirection_url . "?mode=$mode&id=$id", "You can only use companies from your branch.", 0, $_POST['company_name'] ?? '');
+
     $current_logged_user_id = $_SESSION['id'] ?? '';
 
+    $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
     if ($mode === "add") {
         $sql = "INSERT INTO $table SET company_name='$company_name', address='$address', email='$email', phone='$phone', load_type='$load_type', status='$status', assigned_date='$assigned_date', submitted_date='$submitted_date', stability_date='$stability_date', expiry_date=" . ($expiry_date ? "'$expiry_date'" : "NULL") . ", stability_file='$stability_file', drawing_file='$drawing_file', approval_date=" . ($approval_date ? "'$approval_date'" : "NULL") . ", validity_date=" . ($validity_date ? "'$validity_date'" : "NULL") . ", created_by='$current_logged_user_id'";
         $msg = 1;
@@ -981,6 +933,9 @@ if (isset($_POST['btn_submit'])) {
     }
 
     $ai_db->aiQuery($sql);
+    if ($mode !== "add") {
+        aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Stability Management', $old_audit_row, 'update');
+    }
     $ai_core->aiGoPage($redirection_url . "?msg=$msg");
 }
 
@@ -1039,6 +994,12 @@ if (isset($_GET['action']) && $_GET['action'] == 'update_status' && $id) {
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$id' " . getStabilityBranchWhere() . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this stability record.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $ai_db->aiQuery("DELETE FROM $table WHERE id='$id'");
     $ai_core->aiGoPage($redirection_url . "?msg=3");
 }
@@ -1565,6 +1526,11 @@ include 'includes/sidebar.php';
                                                         <a class="dropdown-item py-2"
                                                             href="stability_management.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                 class="ti ti-edit me-2"></i> Edit Record</a>
+                                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Stability Management', $row->id)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                            onclick="openAuditHistoryModal('Stability Management', <?php echo intval($row->id); ?>)"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                                                        <?php endif; ?>
                                                         <?php if (isStabilityRenewable($row)): ?>
                                                         <a class="dropdown-item py-2" href="javascript:void(0)"
                                                             onclick="openRenewModal(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->company_name), ENT_QUOTES); ?>', '<?php echo $row->stability_date; ?>', '<?php echo stabilityRowExpiry($row); ?>')"><i
@@ -1606,8 +1572,11 @@ include 'includes/sidebar.php';
                         </table>
                     </div>
                 </div>
+                <div class="card-footer bg-white border-top-0 p-3">
+                    <div class="d-flex flex-column flex-md-row align-items-center justify-content-between gap-3">
+                        <div class="text-muted small order-2 order-md-1"><?php echo listShowingText($offset, $limit, $total_records); ?></div>
+                        <div class="order-1 order-md-2">
                 <?php if ($total_pages > 1): ?>
-                    <div class="card-footer bg-white border-top-0 p-3">
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
@@ -1653,8 +1622,10 @@ include 'includes/sidebar.php';
                                 </li>
                             </ul>
                         </nav>
-                    </div>
                 <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- Modals relocated outside table structure for proper display -->

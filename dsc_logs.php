@@ -87,7 +87,7 @@ if (isset($_POST['ajax_fetch'])) {
         </ul>
     </nav>
     <?php
-    $pagination_html = ob_get_clean();
+    $pagination_html = listPagerBar($offset, $limit, $total_records, ob_get_clean());
 
     echo json_encode(['status' => 'success', 'table' => $table_html, 'pagination' => $pagination_html]);
     exit;
@@ -200,6 +200,9 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
                 </div>
             </div>
             <div class="card-footer bg-white border-top-0 p-3" id="paginationContainer">
+                <?php
+                ob_start();
+                ?>
                 <nav>
                     <ul class="pagination pagination-sm justify-content-end mb-0">
                         <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
@@ -212,6 +215,9 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
                                 href="javascript:void(0)" onclick="loadData(2)">Next</a></li>
                     </ul>
                 </nav>
+                <?php
+                echo listPagerBar(0, $limit, $total_records, ob_get_clean());
+                ?>
             </div>
         </div>
 

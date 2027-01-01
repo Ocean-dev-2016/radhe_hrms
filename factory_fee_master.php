@@ -20,11 +20,12 @@ if (isset($_POST['btn_submit'])) {
     $worker_range = addslashes($_POST['worker_range']);
     $fee = floatval($_POST['fee']);
 
+    $current_logged_user_id = $_SESSION['id'] ?? '';
     if ($mode === "add") {
-        $sql = "INSERT INTO $table SET hp_range='$hp_range', worker_range='$worker_range', fee='$fee'";
+        $sql = "INSERT INTO $table SET hp_range='$hp_range', worker_range='$worker_range', fee='$fee', created_by='$current_logged_user_id'";
         $msg = 1;
     } else {
-        $sql = "UPDATE $table SET hp_range='$hp_range', worker_range='$worker_range', fee='$fee' WHERE id='$id'";
+        $sql = "UPDATE $table SET hp_range='$hp_range', worker_range='$worker_range', fee='$fee', updated_by='$current_logged_user_id' WHERE id='$id'";
         $msg = 2;
     }
 
@@ -441,11 +442,9 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                             </table>
                         </div>
                     </div>
-                    <?php if ($total_pages > 1): ?>
-                        <div class="card-footer bg-white border-top-0 p-3">
-                            <nav><?php /* Pagination logic */ ?></nav>
-                        </div>
-                    <?php endif; ?>
+                    <div class="card-footer bg-white border-top-0 p-3">
+                        <div class="text-muted small"><?php echo listShowingText($offset, $limit, $total_records); ?></div>
+                    </div>
                 </div>
             <?php endif; ?>
 

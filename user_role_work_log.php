@@ -48,7 +48,7 @@ if (isset($_POST['ajax_fetch'])) {
     ob_start();
     ?>
     <div class="d-flex justify-content-between align-items-center">
-        <div class="small text-muted">Showing <?php echo $offset + 1; ?> to <?php echo min($offset + $limit, $total_records); ?> of <?php echo $total_records; ?> entries</div>
+        <div class="small text-muted"><?php echo listShowingText($offset, $limit, $total_records); ?></div>
         <nav>
             <ul class="pagination pagination-sm justify-content-end mb-0">
                 <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>"><a class="page-link" href="javascript:void(0)" onclick="loadData(1)">First</a></li>
@@ -137,7 +137,7 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
                 </div>
                 <div class="card-footer bg-white border-top-0 p-3" id="paginationContainer">
                     <div class="d-flex justify-content-between align-items-center">
-                        <div class="small text-muted">Showing 1 to <?php echo count($list_data); ?> of <?php echo $total_records; ?> entries</div>
+                        <div class="small text-muted"><?php echo listShowingText(0, $limit, $total_records); ?></div>
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item disabled"><a class="page-link" href="#">First</a></li>

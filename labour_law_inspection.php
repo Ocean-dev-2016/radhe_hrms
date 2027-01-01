@@ -34,32 +34,10 @@ if (!is_dir($docUrl)) {
 
 // --- ROLE & USER RESTRICTION HELPER ---
 function getLabourInspectionBranchWhere($table_alias = 't') {
-    global $ai_db;
-    $user_type = $_SESSION['user_type'] ?? '';
-    if ($user_type === 'admin') {
-        return ""; // Admin can view all records
-    }
-
-    $user_branch = trim($_SESSION['branch'] ?? '');
     $prefix = $table_alias ? "$table_alias." : "";
-
-    // Strictly filter purely based on company's office_branch
-    if (!empty($user_branch) && strtolower($user_branch) !== 'all') {
-        $user_branch_esc = addslashes($user_branch);
-        $branch_obj = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_branches WHERE LOWER(name)=LOWER('$user_branch_esc') LIMIT 1");
-        $branch_id = !empty($branch_obj) ? $branch_obj[0]->id : 0;
-
-        $branch_conditions = ["LOWER(TRIM(office_branch)) = LOWER(TRIM('$user_branch_esc'))"];
-        if ($branch_id > 0) {
-            $branch_conditions[] = "office_branch = '$branch_id'";
-        }
-
-        $branch_subquery = "SELECT id FROM tbl_vendors_companies WHERE (" . implode(" OR ", $branch_conditions) . ")";
-
-        return " AND {$prefix}company_id IN ($branch_subquery)";
-    }
-
-    return " AND 1=0";
+    $branch_sql = dataScopeOfficeBranchSql('office_branch');
+    $branch_filter = "{$prefix}company_id IN (SELECT id FROM tbl_vendors_companies WHERE $branch_sql)";
+    return dataScopeEmployeeOrBranchWhere($table_alias, $branch_filter);
 }
 
 $mode = $_REQUEST['mode'] ?? 'list';
@@ -122,6 +100,9 @@ if (isset($_POST['ajax_fetch'])) {
                             <a class="dropdown-item py-2" href="labour_law_inspection.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                     class="ti ti-edit me-2 text-info"></i> Edit</a>
                             <?php endif; ?>
+                            <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Labour Inspection', $row->id)): ?>
+                            <a class="dropdown-item py-2" href="javascript:void(0);" onclick="openAuditHistoryModal('Labour Inspection', <?php echo intval($row->id); ?>)"><i class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                            <?php endif; ?>
                             <?php if ($row->document): ?>
                                 <a class="dropdown-item py-2" href="<?php echo $docUrl . $row->document; ?>" target="_blank"><i
                                         class="ti ti-file-text me-2 text-primary"></i> Document</a>
@@ -157,7 +138,7 @@ if (isset($_POST['ajax_fetch'])) {
             </ul>
         </nav>
     <?php endif;
-    $pagination_html = ob_get_clean();
+    $pagination_html = listPagerBar($offset, $limit, $total_records, ob_get_clean());
 
     echo json_encode(['status' => 'success', 'table' => $table_html, 'pagination' => $pagination_html]);
     exit;
@@ -165,7 +146,11 @@ if (isset($_POST['ajax_fetch'])) {
 
 // --- HANDLE POST ACTIONS ---
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getLabourInspectionBranchWhere(''), $redirection_url, "You do not have permission to update this inspection record.");
+    }
     $company_id = intval($_POST['company_id']);
+    dataScopeRequireCompany($redirection_url . "?mode=$mode&id=$id", "You can only use companies from your branch.", $company_id);
     $inspection_date = $_POST['inspection_date'];
     $officer_name = addslashes($_POST['officer_name']);
     $status = $_POST['status'] ?? 'Pending';
@@ -178,15 +163,20 @@ if (isset($_POST['btn_submit'])) {
         $document = $old_doc;
     }
 
+    $current_logged_user_id = $_SESSION['id'] ?? '';
+    $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
     if ($mode === "add") {
-        $sql = "INSERT INTO $table SET company_id='$company_id', inspection_date='$inspection_date', officer_name='$officer_name', status='$status', document='$document', remarks='$remarks'";
+        $sql = "INSERT INTO $table SET company_id='$company_id', inspection_date='$inspection_date', officer_name='$officer_name', status='$status', document='$document', remarks='$remarks', created_by='$current_logged_user_id'";
         $msg = 1;
     } else {
-        $sql = "UPDATE $table SET company_id='$company_id', inspection_date='$inspection_date', officer_name='$officer_name', status='$status', document='$document', remarks='$remarks' WHERE id='$id'";
+        $sql = "UPDATE $table SET company_id='$company_id', inspection_date='$inspection_date', officer_name='$officer_name', status='$status', document='$document', remarks='$remarks', updated_by='$current_logged_user_id' WHERE id='$id'";
         $msg = 2;
     }
 
     $ai_db->aiQuery($sql);
+    if ($mode !== "add") {
+        aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Labour Inspection', $old_audit_row, 'update');
+    }
     $ai_core->aiGoPage($redirection_url . "?msg=$msg");
 }
 
@@ -209,9 +199,10 @@ if (isset($_POST['btn_import'])) {
                 $remarks = addslashes($data_row[3] ?? '');
                 $status = addslashes($data_row[4] ?? 'Pending');
 
+                $current_logged_user_id = $_SESSION['id'] ?? '';
                 $sql = "INSERT INTO $table SET 
                         company_id='$company_id', inspection_date='$inspection_date', 
-                        officer_name='$officer_name', status='$status', remarks='$remarks'";
+                        officer_name='$officer_name', status='$status', remarks='$remarks', created_by='$current_logged_user_id'";
 
                 if ($ai_db->aiQuery($sql)) {
                     $count++;
@@ -293,6 +284,12 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample') {
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$id' " . getLabourInspectionBranchWhere('') . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this inspection record.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $result = $ai_db->aiGetQueryObj("SELECT document FROM $table WHERE id='$id' LIMIT 1");
     if (!empty($result[0]->document)) {
         @unlink($docUrl . $result[0]->document);
@@ -305,19 +302,7 @@ include 'includes/header.php';
 include 'includes/sidebar.php';
 
 // Fetch Companies for dropdown (Filtered by Branch for non-admin)
-$comp_where = " WHERE status='Active'";
-$u_branch = trim($_SESSION['branch'] ?? '');
-if (isset($_SESSION['user_type']) && $_SESSION['user_type'] !== 'admin' && !empty($u_branch) && strtolower($u_branch) !== 'all') {
-    $u_branch_esc = addslashes($u_branch);
-    $b_obj = $ai_db->aiGetQueryObj("SELECT id FROM tbl_branches WHERE LOWER(name)=LOWER('$u_branch_esc') LIMIT 1");
-    $b_id = !empty($b_obj) ? $b_obj[0]->id : 0;
-    
-    $comp_branch_conds = ["LOWER(TRIM(office_branch)) = LOWER(TRIM('$u_branch_esc'))"];
-    if ($b_id > 0) {
-        $comp_branch_conds[] = "office_branch = '$b_id'";
-    }
-    $comp_where .= " AND (" . implode(" OR ", $comp_branch_conds) . ")";
-}
+$comp_where = " WHERE status='Active'" . dataScopeCompanyWhere();
 $companies = $ai_db->aiGetQueryObj("SELECT id, company_name as name FROM tbl_vendors_companies $comp_where ORDER BY company_name ASC");
 
 // Fetch for Edit
@@ -443,6 +428,11 @@ if ($mode === 'list') {
                                                             href="labour_law_inspection.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                 class="ti ti-edit me-2 text-info"></i> Edit</a>
                                                         <?php endif; ?>
+                                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Labour Inspection', $row->id)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                            onclick="openAuditHistoryModal('Labour Inspection', <?php echo intval($row->id); ?>)"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                                                        <?php endif; ?>
                                                         <?php if ($row->document): ?>
                                                             <a class="dropdown-item py-2" href="<?php echo $docUrl . $row->document; ?>"
                                                                 target="_blank"><i class="ti ti-file-text me-2 text-primary"></i>
@@ -466,7 +456,9 @@ if ($mode === 'list') {
                     </div>
                 </div>
                 <div class="card-footer bg-white border-top-0 p-3" id="paginationContainer">
-                    <?php if ($total_pages > 1): ?>
+                    <?php
+                    ob_start();
+                    if ($total_pages > 1): ?>
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
@@ -479,7 +471,9 @@ if ($mode === 'list') {
                                         href="javascript:void(0)" onclick="loadData(2)">Next</a></li>
                             </ul>
                         </nav>
-                    <?php endif; ?>
+                    <?php endif;
+                    echo listPagerBar(0, $limit, $total_records, ob_get_clean());
+                    ?>
                 </div>
             </div>
 

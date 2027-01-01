@@ -115,6 +115,12 @@ function hasPerm($module, $action = 'view')
         filter: drop-shadow(0 0 20px rgba(59, 130, 246, 0.6));
         animation: none;
     }
+
+    .sidebar-logo a.logo-link,
+    .sidebar-logo a.logo-link * {
+        cursor: pointer !important;
+        pointer-events: auto !important;
+    }
 </style>
 <!-- Sidenav Menu Start -->
 <div class="sidebar" id="sidebar">
@@ -131,11 +137,11 @@ function hasPerm($module, $action = 'view')
     <!-- Start Logo -->
     <div class="sidebar-logo d-flex align-items-center justify-content-center px-4"
         style="height: 150px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); background: inherit !important; transition: all 0.3s ease;">
-        <a href="dashboard.php" class="logo-link d-flex align-items-center justify-content-center w-100">
+        <a href="index.php" class="logo-link d-flex align-items-center justify-content-center w-100" style="cursor: pointer; position: relative; z-index: 10;">
             <div class="logo-text d-flex flex-column align-items-center w-100">
-                <img src="assets/logo/logo-dark.png" class="side-logo-img logo-dark-mode premium-logo"
+                <img src="<?= !empty($side_logo) ? 'assets/img/logo/' . htmlspecialchars($side_logo) : 'assets/logo/logo-dark.png' ?>" class="side-logo-img logo-dark-mode premium-logo"
                     style="max-height: 130px; width: auto; max-width: 100%; object-fit: contain;">
-                <img src="assets/logo/logo-white.png" class="side-logo-img logo-light-mode premium-logo"
+                <img src="<?= !empty($side_logo) ? 'assets/img/logo/' . htmlspecialchars($side_logo) : 'assets/logo/logo-white.png' ?>" class="side-logo-img logo-light-mode premium-logo"
                     style="max-height: 130px; width: auto; max-width: 100%; object-fit: contain;">
             </div>
             <span class="logo-mini">R</span>
@@ -362,7 +368,7 @@ function hasPerm($module, $action = 'view')
                 <?php if ($user_role !== 'Plan Maker' && ($user_type === 'admin' || hasPerm('dsc_logs') || hasPerm('work_logs') || hasPerm('renewal_logs'))): ?>
                     <li class="submenu">
                         <a href="javascript:void(0);"
-                            class="<?= (in_array($current_page, ['dsc_logs.php', 'user_role_work_log.php', 'renewal_log.php'])) ? 'active' : '' ?>">
+                            class="<?= (in_array($current_page, ['dsc_logs.php', 'user_role_work_log.php', 'renewal_log.php', 'audit_logs.php'])) ? 'active' : '' ?>">
                             <i class="ti ti-report"></i><span>Logs</span>
                             <span class="menu-arrow"></span>
                         </a>
@@ -375,6 +381,11 @@ function hasPerm($module, $action = 'view')
                                 <li><a href="user_role_work_log.php"
                                         class="<?= ($current_page == 'user_role_work_log.php') ? 'active' : '' ?>"><i
                                             class="ti ti-briefcase"></i><span>User Role Work</span></a></li>
+                            <?php endif; ?>
+                            <?php if ($user_type === 'admin'): ?>
+                                <li><a href="audit_logs.php"
+                                        class="<?= ($current_page == 'audit_logs.php') ? 'active' : '' ?>"><i
+                                            class="ti ti-history"></i><span>Audit Logs</span></a></li>
                             <?php endif; ?>
                             <?php if ($user_type === 'admin' || hasPerm('renewal_logs')): ?>
                                 <li><a href="renewal_log.php"

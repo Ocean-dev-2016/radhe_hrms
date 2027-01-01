@@ -31,52 +31,10 @@ $redirection_url = "factory_act_renewal.php";
 // --- ROLE & USER RESTRICTION HELPER ---
 function getFactoryRenewalBranchWhere($table_alias = 'r')
 {
-    global $ai_db;
-    $user_type = $_SESSION['user_type'] ?? '';
-    if ($user_type === 'admin') {
-        return ""; // Admin can view all records
-    }
-
-    $user_id = intval($_SESSION['id'] ?? 0);
-    $user_branch = trim($_SESSION['branch'] ?? '');
     $prefix = $table_alias ? "$table_alias." : "";
-
-    // If logged-in user has a specific branch (e.g. Rajkot, Morbi, Ahmedabad)
-    if (!empty($user_branch) && strtolower($user_branch) !== 'all') {
-        $user_branch_esc = addslashes($user_branch);
-        $branch_obj = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_branches WHERE name='$user_branch_esc' LIMIT 1");
-        $branch_id = !empty($branch_obj) ? $branch_obj[0]->id : 0;
-
-        $branch_subquery = "SELECT company_code FROM tbl_vendors_companies WHERE (office_branch='$user_branch_esc'";
-        $branch_subquery_name = "SELECT company_name FROM tbl_vendors_companies WHERE (office_branch='$user_branch_esc'";
-        if ($branch_id > 0) {
-            $branch_subquery .= " OR office_branch='$branch_id'";
-            $branch_subquery_name .= " OR office_branch='$branch_id'";
-        }
-        $branch_subquery .= ") AND company_code != '' AND company_code IS NOT NULL";
-        $branch_subquery_name .= ") AND company_name != '' AND company_name IS NOT NULL";
-
-        // Renewal belongs to branch if its company in tbl_vendors_companies belongs to this branch,
-        // or if not linked to any company, fallback to renewal's own office_branch or user creation
-        $conditions = [];
-        $conditions[] = "({$prefix}company_code != '' AND {$prefix}company_code IS NOT NULL AND {$prefix}company_code IN ($branch_subquery))";
-        $conditions[] = "({$prefix}company_name != '' AND {$prefix}company_name IS NOT NULL AND {$prefix}company_name IN ($branch_subquery_name))";
-
-        // Also allow if created_by / updated_by is this user
-        if ($user_id > 0) {
-            $conditions[] = "{$prefix}created_by = '$user_id'";
-            $conditions[] = "{$prefix}updated_by = '$user_id'";
-        }
-
-        return " AND (" . implode(" OR ", $conditions) . ")";
-    }
-
-    // Default for branch manager/user without specific branch: show records they created/updated
-    if ($user_id > 0) {
-        return " AND ({$prefix}created_by = '$user_id' OR {$prefix}updated_by = '$user_id')";
-    }
-
-    return " AND 1=0";
+    $branch_sql = dataScopeOfficeBranchSql('office_branch');
+    $branch_filter = "(({$prefix}company_code != '' AND {$prefix}company_code IS NOT NULL AND {$prefix}company_code IN (SELECT company_code FROM tbl_vendors_companies WHERE $branch_sql AND company_code != '' AND company_code IS NOT NULL)) OR (({$prefix}company_code = '' OR {$prefix}company_code IS NULL) AND {$prefix}company_name != '' AND {$prefix}company_name IS NOT NULL AND {$prefix}company_name IN (SELECT company_name FROM tbl_vendors_companies WHERE $branch_sql AND company_name != '' AND company_name IS NOT NULL)))";
+    return dataScopeEmployeeOrBranchWhere($table_alias, $branch_filter);
 }
 
 function getFactoryRenewalFilterWhere($table_alias = 'r')
@@ -693,6 +651,9 @@ $ai_db->aiQuery("UPDATE $table SET status='Deactive' WHERE (expiry_date IS NOT N
 
 // --- HANDLE POST ACTIONS ---
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getFactoryRenewalBranchWhere(''), $redirection_url, "You do not have permission to update this renewal.");
+    }
     $company_name = addslashes($_POST['company_name']);
     $company_code = addslashes($_POST['company_code'] ?? '');
     $address = addslashes($_POST['address']);
@@ -723,11 +684,14 @@ if (isset($_POST['btn_submit'])) {
         exit;
     }
 
+    $selected_company = dataScopeRequireCompany($redirection_url . "?mode=$mode&id=$id", "You can only use companies from your branch.", 0, $_POST['company_name'] ?? '', $_POST['company_code'] ?? '');
+    $office_branch = addslashes(($selected_company && isset($selected_company->office_branch)) ? $selected_company->office_branch : '');
+
     $current_logged_user_id = $_SESSION['id'] ?? '';
 
     if ($mode === "add") {
         $file_part = $license_file ? ", license_file='$license_file'" : "";
-        $sql = "INSERT INTO $table SET company_name='$company_name', company_code='$company_code', address='$address', phone='$phone', email='$email', num_workers='$num_workers', horse_power='$horse_power', years_multiplier='$years_multiplier', total_amount='$total_amount', status='$status', renewal_date='$renewal_date', expiry_date='$expiry_date', created_by='$current_logged_user_id'$file_part";
+        $sql = "INSERT INTO $table SET company_name='$company_name', company_code='$company_code', address='$address', phone='$phone', email='$email', num_workers='$num_workers', horse_power='$horse_power', years_multiplier='$years_multiplier', total_amount='$total_amount', status='$status', renewal_date='$renewal_date', expiry_date='$expiry_date', office_branch='$office_branch', created_by='$current_logged_user_id'$file_part";
         if ($ai_db->aiQuery($sql)) {
             $new_id = $ai_db->aiLastInsert();
             $h_file = $license_file ?: '';
@@ -735,9 +699,11 @@ if (isset($_POST['btn_submit'])) {
         }
         $msg = 1;
     } else {
+        $old_audit_row = aiFetchAuditRow($ai_db, $table, $id);
         $file_part = $license_file ? ", license_file='$license_file'" : "";
-        $sql = "UPDATE $table SET company_name='$company_name', company_code='$company_code', address='$address', phone='$phone', email='$email', num_workers='$num_workers', horse_power='$horse_power', years_multiplier='$years_multiplier', total_amount='$total_amount', status='$status', renewal_date='$renewal_date', expiry_date='$expiry_date', updated_by='$current_logged_user_id'$file_part WHERE id='$id'";
+        $sql = "UPDATE $table SET company_name='$company_name', company_code='$company_code', address='$address', phone='$phone', email='$email', num_workers='$num_workers', horse_power='$horse_power', years_multiplier='$years_multiplier', total_amount='$total_amount', status='$status', renewal_date='$renewal_date', expiry_date='$expiry_date', office_branch='$office_branch', updated_by='$current_logged_user_id'$file_part WHERE id='$id'";
         $ai_db->aiQuery($sql);
+        aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Factory ACT Renewal', $old_audit_row, 'update');
         $msg = 2;
     }
 
@@ -746,6 +712,12 @@ if (isset($_POST['btn_submit'])) {
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$id' " . getFactoryRenewalBranchWhere('') . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this renewal.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $ai_db->aiQuery("DELETE FROM $table WHERE id='$id'");
     $ai_core->aiGoPage($redirection_url . "?msg=3");
 }
@@ -856,18 +828,7 @@ if (isset($_SESSION['old_post'])) {
 }
 
 // Fetch Active Companies for Dynamic Select2 (Filtered by Branch for non-admin)
-$comp_where = " WHERE status='active'";
-$u_branch = trim($_SESSION['branch'] ?? '');
-if (isset($_SESSION['user_type']) && $_SESSION['user_type'] !== 'admin' && !empty($u_branch) && strtolower($u_branch) !== 'all') {
-    $u_branch_esc = addslashes($u_branch);
-    $b_obj = $ai_db->aiGetQueryObj("SELECT id FROM tbl_branches WHERE name='$u_branch_esc' LIMIT 1");
-    $b_id = !empty($b_obj) ? $b_obj[0]->id : 0;
-    $comp_where .= " AND (office_branch='$u_branch_esc'";
-    if ($b_id > 0) {
-        $comp_where .= " OR office_branch='$b_id'";
-    }
-    $comp_where .= ")";
-}
+$comp_where = " WHERE status='active'" . dataScopeCompanyWhere();
 $companies = $ai_db->aiGetQueryObj("SELECT company_name, phone, email, address, company_code, factory_license_number FROM tbl_vendors_companies $comp_where ORDER BY company_name ASC");
 if (empty($companies)) {
     $companies = [];
@@ -1288,6 +1249,11 @@ include 'includes/sidebar.php';
                                                                 href="factory_act_renewal.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                     class="ti ti-edit me-2"></i> Edit Renewal</a>
                                                         <?php endif; ?>
+                                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Factory ACT Renewal', $row->id)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                            onclick="openAuditHistoryModal('Factory ACT Renewal', <?php echo intval($row->id); ?>)"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                                                        <?php endif; ?>
                                                         <?php if ($ai_core->aiCheckPermission('factory_renewal', 'delete')): ?>
                                                             <div class="dropdown-divider"></div>
                                                             <a class="dropdown-item py-2 text-danger"
@@ -1305,8 +1271,11 @@ include 'includes/sidebar.php';
                         </table>
                     </div>
                 </div>
+                <div class="card-footer bg-white border-top-0 p-3">
+                    <div class="d-flex flex-column flex-md-row align-items-center justify-content-between gap-3">
+                        <div class="text-muted small order-2 order-md-1"><?php echo listShowingText($offset, $limit, $total_records); ?></div>
+                        <div class="order-1 order-md-2">
                 <?php if ($total_pages > 1): ?>
-                    <div class="card-footer bg-white border-top-0 p-3">
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
@@ -1352,8 +1321,10 @@ include 'includes/sidebar.php';
                                 </li>
                             </ul>
                         </nav>
-                    </div>
                 <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- Import Modal -->

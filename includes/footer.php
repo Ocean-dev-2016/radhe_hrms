@@ -237,6 +237,70 @@
     });
 </script>
 
+<!-- Shared Audit History Modal -->
+<div class="modal fade" id="auditHistoryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="ti ti-history me-2"></i>Updated History <span id="auditHistorySubtitle" class="text-muted fs-13"></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="auditHistoryBody">
+                <div class="text-center py-4 text-muted">Loading...</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+function escapeAuditHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, function (m) {
+        return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m];
+    });
+}
+function openAuditHistoryModal(moduleName, recordId) {
+    $('#auditHistorySubtitle').text('(' + moduleName + ' #' + recordId + ')');
+    $('#auditHistoryBody').html('<div class="text-center py-4 text-muted">Loading...</div>');
+    var modalEl = document.getElementById('auditHistoryModal');
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    modal.show();
+
+    $.getJSON('ajax_audit_history.php', { module: moduleName, record_id: recordId }, function (res) {
+        if (!res || res.status !== 'success') {
+            $('#auditHistoryBody').html('<div class="alert alert-danger mb-0">' + escapeAuditHtml((res && res.message) || 'Failed to load history.') + '</div>');
+            return;
+        }
+        if (!res.logs || res.logs.length === 0) {
+            $('#auditHistoryBody').html('<div class="text-center py-4 text-muted">No update history found for this record.</div>');
+            return;
+        }
+        var html = '<div class="table-responsive"><table class="table table-bordered table-sm mb-0"><thead class="table-light"><tr><th>Date &amp; Time</th><th>Updated By</th><th>Changes (Old &rarr; New)</th></tr></thead><tbody>';
+        res.logs.forEach(function (log) {
+            html += '<tr><td class="text-nowrap">' + escapeAuditHtml(log.created_at) + '</td>';
+            html += '<td>' + escapeAuditHtml(log.updated_by_name) + '</td><td>';
+            var keys = Object.keys(log.changes || {});
+            if (keys.length > 0) {
+                html += '<ul class="list-unstyled mb-0 small">';
+                keys.forEach(function (field) {
+                    var v = log.changes[field] || {};
+                    html += '<li><strong>' + escapeAuditHtml(field) + ':</strong> <span class="text-danger">' + escapeAuditHtml(v.old) + '</span> &rarr; <span class="text-success">' + escapeAuditHtml(v.new) + '</span></li>';
+                });
+                html += '</ul>';
+            } else {
+                html += '<span class="text-muted">-</span>';
+            }
+            html += '</td></tr>';
+        });
+        html += '</tbody></table></div>';
+        $('#auditHistoryBody').html(html);
+    }).fail(function () {
+        $('#auditHistoryBody').html('<div class="alert alert-danger mb-0">Error loading update history.</div>');
+    });
+}
+</script>
+
 </body>
 
 </html>

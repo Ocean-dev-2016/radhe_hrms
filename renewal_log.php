@@ -76,7 +76,7 @@ if (isset($_POST['ajax_fetch'])) {
         </ul>
     </nav>
     <?php
-    $pagination_html = ob_get_clean();
+    $pagination_html = listPagerBar($offset, $limit, $total_records, ob_get_clean());
 
     echo json_encode(['status' => 'success', 'table' => $table_html, 'pagination' => $pagination_html]);
     exit;
@@ -118,7 +118,7 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
             <p class="text-muted mb-1">Complete history of all renewal reminders sent automatically</p>
             <div class="d-flex align-items-center gap-3">
                 <small class="text-danger"><i class="ti ti-alarm me-1"></i>Automatic emails sent daily at 9:00 AM IST</small>
-                <small class="text-warning"><i class="ti ti-lock me-1"></i>Currently Active: DSC + Stability Certificate</small>
+                <small class="text-warning"><i class="ti ti-lock me-1"></i>Currently Active: DSC + Stability Certificate + License + Insurance</small>
             </div>
         </div>
 
@@ -142,6 +142,8 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
                                 <option value="">All Types</option>
                                 <option value="DSC">DSC</option>
                                 <option value="Stability">Stability</option>
+                                <option value="License">License</option>
+                                <option value="Insurance">Insurance</option>
                             </select>
                         </div>
                         <div class="col-md-3">
@@ -243,6 +245,9 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
                     </table>
                 </div>
                 <div class="card-footer bg-white border-top-0 p-3" id="paginationContainer">
+                    <?php
+                    ob_start();
+                    ?>
                     <nav>
                         <ul class="pagination pagination-sm justify-content-end mb-0">
                             <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
@@ -253,6 +258,9 @@ $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table ORDER BY id DESC LIMIT 
                             <li class="page-item <?php echo $total_pages <= 1 ? 'disabled' : ''; ?>"><a class="page-link" href="javascript:void(0)" onclick="loadData(2)">Next</a></li>
                         </ul>
                     </nav>
+                    <?php
+                    echo listPagerBar(0, $limit, $total_records, ob_get_clean());
+                    ?>
                 </div>
             </div>
         </div>

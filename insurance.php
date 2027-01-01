@@ -5,40 +5,76 @@ $ai_core->aiCheckLogin();
 // --- ROLE & USER RESTRICTION HELPER FOR INSURANCE ---
 function getInsuranceBranchWhere($table_alias = 't')
 {
-    global $ai_db;
-    $user_type = $_SESSION['user_type'] ?? '';
-    if ($user_type === 'admin') {
-        return ""; // Admin can view all records
-    }
-
-    $user_branch = trim($_SESSION['branch'] ?? '');
     $prefix = $table_alias ? "$table_alias." : "";
+    $branch_sql = dataScopeOfficeBranchSql('office_branch');
+    $branch_filter = "(({$prefix}company_id IN (SELECT id FROM tbl_vendors_companies WHERE $branch_sql)) OR ({$prefix}consumer_id IN (SELECT id FROM tbl_vendors_consumers WHERE $branch_sql)))";
+    return dataScopeEmployeeOrBranchWhere($table_alias, $branch_filter);
+}
 
-    // If logged-in user has a specific branch (e.g. Rajkot, Shapar, Morbi, etc.)
-    if (!empty($user_branch) && strtolower($user_branch) !== 'all') {
-        $user_branch_esc = addslashes($user_branch);
-        $branch_obj = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_branches WHERE LOWER(name)=LOWER('$user_branch_esc') LIMIT 1");
-        $branch_id = !empty($branch_obj) ? $branch_obj[0]->id : 0;
-
-        $branch_conditions = ["LOWER(TRIM(office_branch)) = LOWER(TRIM('$user_branch_esc'))"];
-        if ($branch_id > 0) {
-            $branch_conditions[] = "office_branch = '$branch_id'";
-        }
-        $branch_cond_sql = "(" . implode(" OR ", $branch_conditions) . ")";
-
-        $comp_subquery = "SELECT id FROM tbl_vendors_companies WHERE $branch_cond_sql";
-        $cons_subquery = "SELECT id FROM tbl_vendors_consumers WHERE $branch_cond_sql";
-
-        $conditions = [];
-        // Company matches branch
-        $conditions[] = "({$prefix}company_id IN ($comp_subquery))";
-        // Consumer matches branch
-        $conditions[] = "({$prefix}consumer_id IN ($cons_subquery))";
-
-        return " AND (" . implode(" OR ", $conditions) . ")";
+function isInsuranceRenewable($end_date)
+{
+    if (empty($end_date) || $end_date === '0000-00-00') {
+        return false;
     }
+    $renew_from = date('Y-m-d', strtotime($end_date . ' -1 month'));
+    return date('Y-m-d') >= $renew_from;
+}
 
-    return " AND 1=0";
+function ensureInsuranceRenewalHistoryTable()
+{
+    global $ai_db;
+    if (empty($ai_db->aiGetQueryObj("SHOW TABLES LIKE 'tbl_insurance_renewal_history'"))) {
+        $ai_db->aiQuery("CREATE TABLE IF NOT EXISTS `tbl_insurance_renewal_history` (
+            `id` INT(11) NOT NULL AUTO_INCREMENT,
+            `insurance_id` INT(11) NOT NULL,
+            `old_expiry_date` DATE DEFAULT NULL,
+            `new_expiry_date` DATE NOT NULL,
+            `remarks` TEXT DEFAULT NULL,
+            `renewed_by` VARCHAR(255) DEFAULT NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_insurance_id` (`insurance_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
+}
+
+function attachInsuranceRenewCounts($list_data)
+{
+    global $ai_db;
+    if (empty($list_data) || !is_array($list_data)) {
+        return $list_data;
+    }
+    foreach ($list_data as $row) {
+        $row->renew_count = 0;
+    }
+    if (empty($ai_db->aiGetQueryObj("SHOW TABLES LIKE 'tbl_insurance_renewal_history'"))) {
+        return $list_data;
+    }
+    $ids = implode(',', array_map(function ($r) {
+        return intval($r->id);
+    }, $list_data));
+    if ($ids === '') {
+        return $list_data;
+    }
+    $counts = $ai_db->aiGetQueryObj("SELECT insurance_id, COUNT(*) AS cnt FROM tbl_insurance_renewal_history WHERE insurance_id IN ($ids) GROUP BY insurance_id");
+    $count_map = [];
+    foreach ((array) $counts as $c) {
+        $count_map[$c->insurance_id] = (int) $c->cnt;
+    }
+    foreach ($list_data as $row) {
+        $row->renew_count = $count_map[$row->id] ?? 0;
+    }
+    return $list_data;
+}
+
+function insuranceRenewLabel($row)
+{
+    $name = trim($row->client_name ?? '');
+    $policy = trim($row->policy_no ?? '');
+    if ($name !== '' && $policy !== '') {
+        return $name . ' / ' . $policy;
+    }
+    return $name !== '' ? $name : ($policy !== '' ? $policy : 'Policy');
 }
 
 $mode = $_REQUEST['mode'] ?? 'list';
@@ -109,6 +145,7 @@ if ($mode === 'list' && isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == 1) {
             $where ORDER BY t.id DESC LIMIT $limit OFFSET $offset";
     $list_data = $ai_db->aiGetQueryObj($sql);
     if (!is_array($list_data)) $list_data = [];
+    $list_data = attachInsuranceRenewCounts($list_data);
 
     ob_start();
     $type_colors = [
@@ -230,17 +267,47 @@ if ($mode === 'list' && isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == 1) {
                             <?php endif; ?>
                         </td>
                         <td class="text-end pe-4">
-                            <div class="d-flex justify-content-end gap-1">
-                                <?php if ($can_edit): ?>
-                                    <a href="insurance.php?mode=edit&id=<?php echo $row->id; ?>" class="btn btn-soft-primary btn-sm rounded-circle shadow-none" title="Edit">
-                                        <i class="ti ti-edit fs-16"></i>
-                                    </a>
-                                <?php endif; ?>
-                                <?php if ($can_delete): ?>
-                                    <a href="insurance.php?mode=delete&id=<?php echo $row->id; ?>" onclick="return confirm('Delete this policy?')" class="btn btn-soft-danger btn-sm rounded-circle shadow-none" title="Delete">
-                                        <i class="ti ti-trash fs-16"></i>
-                                    </a>
-                                <?php endif; ?>
+                            <div class="dropdown dropdown-action">
+                                <a href="#" class="action-icon dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"><i
+                                        class="ti ti-dots-vertical"></i></a>
+                                <div class="dropdown-menu dropdown-menu-end shadow border-0">
+                                    <?php
+                                    $renew_label_js = htmlspecialchars(addslashes(insuranceRenewLabel($row)), ENT_QUOTES);
+                                    $end_date_js = htmlspecialchars($row->end_date ?? '', ENT_QUOTES);
+                                    ?>
+                                    <?php if ($can_edit): ?>
+                                        <a class="dropdown-item py-2"
+                                            href="insurance.php?mode=edit&id=<?php echo $row->id; ?>">
+                                            <i class="ti ti-edit me-2 text-info"></i>Edit
+                                        </a>
+                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Insurance', $row->id)): ?>
+                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                            onclick="openAuditHistoryModal('Insurance', <?php echo intval($row->id); ?>)">
+                                            <i class="ti ti-history me-2 text-primary"></i>Updated History
+                                        </a>
+                                        <?php endif; ?>
+                                        <?php if (isInsuranceRenewable($row->end_date)): ?>
+                                            <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                onclick="openRenewModal(<?php echo (int) $row->id; ?>, '<?php echo $renew_label_js; ?>', '<?php echo $end_date_js; ?>')">
+                                                <i class="ti ti-refresh me-2 text-success"></i>Renew
+                                            </a>
+                                        <?php endif; ?>
+                                    <?php endif; ?>
+                                    <?php if (!empty($row->renew_count)): ?>
+                                        <a class="dropdown-item py-2" href="javascript:void(0)"
+                                            onclick="viewRenewHistory(<?php echo (int) $row->id; ?>, '<?php echo $renew_label_js; ?>')">
+                                            <i class="ti ti-history me-2 text-primary"></i>Renewal History
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ($can_delete): ?>
+                                        <div class="dropdown-divider"></div>
+                                        <a class="dropdown-item py-2 text-danger"
+                                            href="insurance.php?mode=delete&id=<?php echo $row->id; ?>"
+                                            onclick="return confirm('Delete this policy?')">
+                                            <i class="ti ti-trash me-2"></i>Delete
+                                        </a>
+                                    <?php endif; ?>
+                                </div>
                             </div>
                         </td>
                     </tr>
@@ -248,9 +315,9 @@ if ($mode === 'list' && isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == 1) {
             <?php endif; ?>
         </tbody>
     </table>
-    <?php if ($total_records > $limit): ?>
-        <div class="d-flex justify-content-between align-items-center px-4 py-3 border-top bg-light">
-            <small class="text-muted"><?php echo $total_records; ?> records found</small>
+    <div class="d-flex justify-content-between align-items-center px-4 py-3 border-top bg-light">
+            <small class="text-muted"><?php echo listShowingText($offset, $limit, $total_records); ?></small>
+            <?php if ($total_records > $limit): ?>
             <nav>
                 <ul class="pagination pagination-sm justify-content-end mb-0">
                     <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
@@ -294,8 +361,8 @@ if ($mode === 'list' && isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == 1) {
                     </li>
                 </ul>
             </nav>
+            <?php endif; ?>
         </div>
-    <?php endif; ?>
     <?php
     $html = ob_get_clean();
     header('Content-Type: application/json');
@@ -319,6 +386,85 @@ if ($mode == 'edit' && !$ai_core->aiCheckPermission('insurance', 'edit')) {
 if ($mode == 'delete' && !$ai_core->aiCheckPermission('insurance', 'delete')) {
     $_SESSION['error'] = "You do not have permission to delete insurance records.";
     $ai_core->aiGoPage("insurance.php");
+}
+
+// --- HANDLE RENEW ---
+if (isset($_POST['btn_renew'])) {
+    if (!$ai_core->aiCheckPermission('insurance', 'edit')) {
+        $_SESSION['error'] = "You do not have permission to renew insurance records.";
+        $ai_core->aiGoPage("insurance.php");
+        exit;
+    }
+
+    $renew_id = intval($_POST['renew_id'] ?? 0);
+    $new_expiry = trim($_POST['new_expiry_date'] ?? '');
+    $renew_remarks = addslashes(trim($_POST['renew_remarks'] ?? ''));
+    $new_expiry_dt = DateTime::createFromFormat('Y-m-d', $new_expiry);
+
+    if ($renew_id <= 0 || !$new_expiry_dt || $new_expiry_dt->format('Y-m-d') !== $new_expiry) {
+        $_SESSION['error'] = "Please select a valid new end date.";
+        $ai_core->aiGoPage("insurance.php");
+        exit;
+    }
+
+    $res = $ai_db->aiGetQueryObj("SELECT t.id, t.end_date FROM tbl_insurance t WHERE t.id='$renew_id' " . getInsuranceBranchWhere('t') . " LIMIT 1");
+    if (empty($res)) {
+        $_SESSION['error'] = "Insurance record not found.";
+        $ai_core->aiGoPage("insurance.php");
+        exit;
+    }
+
+    $old_expiry = $res[0]->end_date;
+    if (!isInsuranceRenewable($old_expiry)) {
+        $_SESSION['error'] = "Renewal is allowed only within 1 month before the end date.";
+        $ai_core->aiGoPage("insurance.php");
+        exit;
+    }
+
+    ensureInsuranceRenewalHistoryTable();
+
+    $old_expiry_sql = (!empty($old_expiry) && $old_expiry != '0000-00-00') ? "'$old_expiry'" : "NULL";
+    $admin_name = addslashes($_SESSION['username'] ?? 'Admin');
+
+    $history_sql = "INSERT INTO tbl_insurance_renewal_history SET insurance_id='$renew_id', old_expiry_date=$old_expiry_sql, new_expiry_date='$new_expiry', remarks='$renew_remarks', renewed_by='$admin_name'";
+
+    if ($ai_db->aiQuery($history_sql) && $ai_db->aiQuery("UPDATE tbl_insurance SET end_date='$new_expiry' WHERE id='$renew_id'")) {
+        $_SESSION['success'] = "Insurance renewed successfully. New end date: " . date('d M Y', strtotime($new_expiry));
+    } else {
+        $_SESSION['error'] = "Failed to renew insurance: " . mysqli_error($ai_conn);
+    }
+    $ai_core->aiGoPage("insurance.php");
+    exit;
+}
+
+// --- AJAX RENEWAL HISTORY ---
+if (isset($_POST['ajax_renew_history'])) {
+    if (!$ai_core->aiCheckPermission('insurance', 'view')) {
+        echo json_encode(['status' => 'error', 'message' => 'Permission denied.']);
+        exit;
+    }
+
+    $history_id = intval($_POST['id'] ?? 0);
+    $owner = $ai_db->aiGetQueryObj("SELECT t.id FROM tbl_insurance t WHERE t.id='$history_id' " . getInsuranceBranchWhere('t') . " LIMIT 1");
+    if (empty($owner)) {
+        echo json_encode(['status' => 'error', 'message' => 'Record not found.']);
+        exit;
+    }
+
+    ensureInsuranceRenewalHistoryTable();
+    $history = $ai_db->aiGetQueryObj("SELECT * FROM tbl_insurance_renewal_history WHERE insurance_id='$history_id' ORDER BY id DESC");
+    $rows = [];
+    foreach ((array) $history as $h) {
+        $rows[] = [
+            'old_expiry_date' => (!empty($h->old_expiry_date) && $h->old_expiry_date != '0000-00-00') ? date('d M Y', strtotime($h->old_expiry_date)) : '-',
+            'new_expiry_date' => date('d M Y', strtotime($h->new_expiry_date)),
+            'remarks' => htmlspecialchars($h->remarks ?? ''),
+            'renewed_by' => htmlspecialchars($h->renewed_by ?? ''),
+            'renewed_on' => date('d M Y h:i A', strtotime($h->created_at)),
+        ];
+    }
+    echo json_encode(['status' => 'success', 'history' => $rows]);
+    exit;
 }
 // --- CONFIGURATION ---
 $type_param = $_GET['type'] ?? '';
@@ -488,8 +634,8 @@ if (isset($_POST['btn_import'])) {
                 return strtolower(trim((string) $v));
             };
 
-            $companies = $ai_db->aiGetQueryObj("SELECT id, name, company_name FROM tbl_vendors_companies");
-            $consumers = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_vendors_consumers");
+            $companies = $ai_db->aiGetQueryObj("SELECT id, name, company_name FROM tbl_vendors_companies WHERE 1=1" . dataScopeCompanyWhere() . " ORDER BY name ASC");
+            $consumers = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_vendors_consumers WHERE 1=1" . dataScopeConsumerWhere() . " ORDER BY name ASC");
             $medical_covers = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_medical_covers");
             $insurance_companies = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_insurance_companies");
             $subproducts = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_subproducts");
@@ -716,7 +862,8 @@ if (isset($_POST['btn_import'])) {
                     continue;
                 }
 
-                $sql = "INSERT INTO $table SET insurance_type='$insurance_type', company_type='$company_type', company_id='$company_id', consumer_id='$consumer_id', business_type='$business_type', customer_type='$customer_type', subproduct_id='$subproduct_id', segment_id='$segment_id', proposer_name='$proposer_name', plan_name='$plan_name', organisation_name='$organisation_name', issue_date='$issue_date', dob='$dob', premium_term='$premium_term', payment_term='$payment_term', payment_mode='$payment_mode', vehicle_name='$vehicle_name', vehicle_no='$vehicle_no', mfg_company='$mfg_company', model_name='$model_name', mfg_year='$mfg_year', idv='$idv', policy_no='$policy_no', email='$email', mobile='$mobile', start_date='$start_date', end_date='$end_date', medical_cover='$medical_cover', total_sum_insured='$total_sum_insured', gst_no='$gst_no', pan_no='$pan_no', net_premium='$net_premium', gst_amount='$gst_amount', gross_premium='$gross_premium', insurance_company='$insurance_company', policy_doc='$policy_doc', remarks='$remarks', status='$status'";
+                $current_logged_user_id = $_SESSION['id'] ?? '';
+                $sql = "INSERT INTO $table SET insurance_type='$insurance_type', company_type='$company_type', company_id='$company_id', consumer_id='$consumer_id', business_type='$business_type', customer_type='$customer_type', subproduct_id='$subproduct_id', segment_id='$segment_id', proposer_name='$proposer_name', plan_name='$plan_name', organisation_name='$organisation_name', issue_date='$issue_date', dob='$dob', premium_term='$premium_term', payment_term='$payment_term', payment_mode='$payment_mode', vehicle_name='$vehicle_name', vehicle_no='$vehicle_no', mfg_company='$mfg_company', model_name='$model_name', mfg_year='$mfg_year', idv='$idv', policy_no='$policy_no', email='$email', mobile='$mobile', start_date='$start_date', end_date='$end_date', medical_cover='$medical_cover', total_sum_insured='$total_sum_insured', gst_no='$gst_no', pan_no='$pan_no', net_premium='$net_premium', gst_amount='$gst_amount', gross_premium='$gross_premium', insurance_company='$insurance_company', policy_doc='$policy_doc', remarks='$remarks', status='$status', created_by='$current_logged_user_id'";
                 if ($ai_db->aiQuery($sql)) {
                     $count++;
                 }
@@ -1144,6 +1291,9 @@ include 'includes/sidebar.php';
 
 // --- HANDLE POST ACTIONS ---
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getInsuranceBranchWhere(''), $redirection_url, "You do not have permission to update this insurance record.");
+    }
     $insurance_type = addslashes($_POST['insurance_type']);
 
     if (in_array($insurance_type, ['health', 'fire', 'vehicle', 'life'])) {
@@ -1155,6 +1305,14 @@ if (isset($_POST['btn_submit'])) {
         $company_id = intval($_POST['company_only'] ?? 0);
         $consumer_id = intval($_POST['consumer_id'] ?? 0);
         $company_type = 'company';
+    }
+
+    $scope_redirect = $redirection_url . "?mode=$mode" . (!empty($id) ? "&id=$id" : "");
+    if ($company_id > 0) {
+        dataScopeRequireCompany($scope_redirect, "You can only use companies from your branch.", $company_id);
+    }
+    if ($consumer_id > 0) {
+        dataScopeRequireConsumer($scope_redirect, "You can only use consumers from your branch.", $consumer_id);
     }
 
     $business_type = addslashes($_POST['business_type']);
@@ -1243,20 +1401,31 @@ if (isset($_POST['btn_submit'])) {
                 remarks='$remarks', 
                 status='$status'";
 
+    $current_logged_user_id = $_SESSION['id'] ?? '';
+    $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
     if ($mode === "add") {
-        $sql = "INSERT INTO $table SET $set_sql";
+        $sql = "INSERT INTO $table SET $set_sql, created_by='$current_logged_user_id'";
         $msg = 1;
     } else {
-        $sql = "UPDATE $table SET $set_sql WHERE id='$id'";
+        $sql = "UPDATE $table SET $set_sql, updated_by='$current_logged_user_id' WHERE id='$id'";
         $msg = 2;
     }
 
     $ai_db->aiQuery($sql);
+    if ($mode !== "add") {
+        aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Insurance', $old_audit_row, 'update');
+    }
     $ai_core->aiGoPage($redirection_url . "?msg=$msg");
 }
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$id' " . getInsuranceBranchWhere('') . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this insurance record.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $result = $ai_db->aiGetQueryObj("SELECT policy_doc FROM $table WHERE id='$id' LIMIT 1");
     if (!empty($result[0]->policy_doc)) {
         @unlink($docUrl . $result[0]->policy_doc);
@@ -1340,6 +1509,10 @@ if ($mode === 'list') {
             LEFT JOIN tbl_insurance_companies ic ON t.insurance_company = ic.id
             $where ORDER BY t.id DESC LIMIT $limit OFFSET $offset";
     $list_data = $ai_db->aiGetQueryObj($sql);
+    if (!is_array($list_data)) {
+        $list_data = [];
+    }
+    $list_data = attachInsuranceRenewCounts($list_data);
 
     // --- AJAX RESPONSE HANDLER ---
     if (isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == 1) {
@@ -1466,10 +1639,26 @@ if ($mode === 'list') {
                                     <a href="#" class="action-icon dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"><i
                                             class="ti ti-dots-vertical"></i></a>
                                     <div class="dropdown-menu dropdown-menu-end shadow border-0">
+                                        <?php
+                                        $renew_label_js = htmlspecialchars(addslashes(insuranceRenewLabel($row)), ENT_QUOTES);
+                                        $end_date_js = htmlspecialchars($row->end_date ?? '', ENT_QUOTES);
+                                        ?>
                                         <?php if ($ai_core->aiCheckPermission('insurance', 'edit')): ?>
                                             <a class="dropdown-item py-2"
                                                 href="<?php echo $redirection_url; ?>?mode=edit&id=<?php echo $row->id; ?>">
                                                 <i class="ti ti-edit me-2 text-info"></i>Edit
+                                            </a>
+                                            <?php if (isInsuranceRenewable($row->end_date)): ?>
+                                                <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                    onclick="openRenewModal(<?php echo (int) $row->id; ?>, '<?php echo $renew_label_js; ?>', '<?php echo $end_date_js; ?>')">
+                                                    <i class="ti ti-refresh me-2 text-success"></i>Renew
+                                                </a>
+                                            <?php endif; ?>
+                                        <?php endif; ?>
+                                        <?php if (!empty($row->renew_count)): ?>
+                                            <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                onclick="viewRenewHistory(<?php echo (int) $row->id; ?>, '<?php echo $renew_label_js; ?>')">
+                                                <i class="ti ti-history me-2 text-primary"></i>Renewal History
                                             </a>
                                         <?php endif; ?>
                                         <?php if ($ai_core->aiCheckPermission('insurance', 'delete')): ?>
@@ -1489,8 +1678,11 @@ if ($mode === 'list') {
             </tbody>
         </table>
 
+        <div class="card-footer border-top-0 p-3">
+            <div class="d-flex flex-column flex-md-row align-items-center justify-content-between gap-3">
+                <div class="text-muted small order-2 order-md-1"><?php echo listShowingText($offset, $limit, $total_records); ?></div>
+                <div class="order-1 order-md-2">
         <?php if ($total_pages > 1): ?>
-            <div class="card-footer border-top-0 p-3">
                 <nav>
                     <ul class="pagination pagination-sm justify-content-end mb-0">
                         <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
@@ -1534,8 +1726,10 @@ if ($mode === 'list') {
                         </li>
                     </ul>
                 </nav>
-            </div>
         <?php endif; ?>
+                </div>
+            </div>
+        </div>
 <?php
         $html = ob_get_clean();
         echo json_encode(['html' => $html]);
@@ -1557,22 +1751,8 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
 }
 
 // Fetch Masters (Filtered by Branch for non-admin)
-$comp_where = " WHERE status='active'";
-$cons_where = " WHERE status='active'";
-$u_branch = trim($_SESSION['branch'] ?? '');
-if (isset($_SESSION['user_type']) && $_SESSION['user_type'] !== 'admin' && !empty($u_branch) && strtolower($u_branch) !== 'all') {
-    $u_branch_esc = addslashes($u_branch);
-    $b_obj = $ai_db->aiGetQueryObj("SELECT id FROM tbl_branches WHERE LOWER(name)=LOWER('$u_branch_esc') LIMIT 1");
-    $b_id = !empty($b_obj) ? $b_obj[0]->id : 0;
-
-    $branch_conds = ["LOWER(TRIM(office_branch)) = LOWER(TRIM('$u_branch_esc'))"];
-    if ($b_id > 0) {
-        $branch_conds[] = "office_branch = '$b_id'";
-    }
-    $branch_filter_sql = " AND (" . implode(" OR ", $branch_conds) . ")";
-    $comp_where .= $branch_filter_sql;
-    $cons_where .= $branch_filter_sql;
-}
+$comp_where = " WHERE status='active'" . dataScopeCompanyWhere();
+$cons_where = " WHERE status='active'" . dataScopeConsumerWhere();
 
 $companies = $ai_db->aiGetQueryObj("SELECT id, name, company_name, owner_name, email, phone, gst_no, pan_number FROM tbl_vendors_companies $comp_where ORDER BY name ASC");
 $consumers = $ai_db->aiGetQueryObj("SELECT id, name, email, phone FROM tbl_vendors_consumers $cons_where ORDER BY name ASC");
@@ -1849,10 +2029,32 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                                                     <a href="#" class="action-icon dropdown-toggle" data-bs-toggle="dropdown"
                                                         aria-expanded="false"><i class="ti ti-dots-vertical"></i></a>
                                                     <div class="dropdown-menu dropdown-menu-end shadow border-0">
+                                                        <?php
+                                                        $renew_label_js = htmlspecialchars(addslashes(insuranceRenewLabel($row)), ENT_QUOTES);
+                                                        $end_date_js = htmlspecialchars($row->end_date ?? '', ENT_QUOTES);
+                                                        ?>
                                                         <?php if ($ai_core->aiCheckPermission('insurance', 'edit')): ?>
                                                             <a class="dropdown-item py-2"
                                                                 href="<?php echo $redirection_url; ?>?mode=edit&id=<?php echo $row->id; ?>">
                                                                 <i class="ti ti-edit me-2 text-info"></i>Edit
+                                                            </a>
+                                                            <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Insurance', $row->id)): ?>
+                                                            <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                                onclick="openAuditHistoryModal('Insurance', <?php echo intval($row->id); ?>)">
+                                                                <i class="ti ti-history me-2 text-primary"></i>Updated History
+                                                            </a>
+                                                            <?php endif; ?>
+                                                            <?php if (isInsuranceRenewable($row->end_date)): ?>
+                                                                <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                                    onclick="openRenewModal(<?php echo (int) $row->id; ?>, '<?php echo $renew_label_js; ?>', '<?php echo $end_date_js; ?>')">
+                                                                    <i class="ti ti-refresh me-2 text-success"></i>Renew
+                                                                </a>
+                                                            <?php endif; ?>
+                                                        <?php endif; ?>
+                                                        <?php if (!empty($row->renew_count)): ?>
+                                                            <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                                onclick="viewRenewHistory(<?php echo (int) $row->id; ?>, '<?php echo $renew_label_js; ?>')">
+                                                                <i class="ti ti-history me-2 text-primary"></i>Renewal History
                                                             </a>
                                                         <?php endif; ?>
                                                         <?php if ($ai_core->aiCheckPermission('insurance', 'delete')): ?>
@@ -1873,8 +2075,11 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                         </table>
                     </div>
                 </div>
+                <div class="card-footer border-top-0 p-3">
+                    <div class="d-flex flex-column flex-md-row align-items-center justify-content-between gap-3">
+                        <div class="text-muted small order-2 order-md-1"><?php echo listShowingText($offset, $limit, $total_records); ?></div>
+                        <div class="order-1 order-md-2">
                 <?php if ($total_pages > 1): ?>
-                    <div class="card-footer border-top-0 p-3">
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
@@ -1920,8 +2125,10 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
                                 </li>
                             </ul>
                         </nav>
-                    </div>
                 <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
             </div>
 
         <?php elseif ($mode == 'add' || $mode == 'edit'): ?>
@@ -2408,6 +2615,77 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
 </div>
 </div>
 
+<?php if ($mode == 'list'): ?>
+<!-- Renew Modal -->
+<div class="modal fade" id="renewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-soft-success py-3">
+                <h5 class="modal-title d-flex align-items-center text-success">
+                    <i class="ti ti-refresh me-2 fs-20"></i>Renew Insurance
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form action="insurance.php" method="POST">
+                <input type="hidden" name="renew_id" id="renew_id">
+                <div class="modal-body p-4">
+                    <p class="mb-3"><span class="text-muted">Policy:</span> <strong id="renew_entity"></strong></p>
+                    <div class="mb-3">
+                        <label class="form-label">Current End Date</label>
+                        <input type="text" id="renew_current_date" class="form-control" readonly>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">New End Date <span class="text-danger">*</span></label>
+                        <input type="date" name="new_expiry_date" id="new_expiry_date" class="form-control" required>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label">Remarks</label>
+                        <input type="text" name="renew_remarks" class="form-control" placeholder="Optional">
+                    </div>
+                </div>
+                <div class="modal-footer bg-light border-0">
+                    <button type="button" class="btn btn-white border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" name="btn_renew" class="btn btn-success px-4">
+                        <i class="ti ti-check me-1"></i>Renew
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Renewal History Modal -->
+<div class="modal fade" id="renewHistoryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header py-3">
+                <h5 class="modal-title d-flex align-items-center">
+                    <i class="ti ti-history me-2 fs-20"></i>Renewal History - <span id="history_entity" class="ms-1"></span>
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="bg-light">
+                            <tr>
+                                <th class="ps-4">#</th>
+                                <th>Old End Date</th>
+                                <th>New End Date</th>
+                                <th>Remarks</th>
+                                <th>Renewed By</th>
+                                <th class="pe-4">Renewed On</th>
+                            </tr>
+                        </thead>
+                        <tbody id="historyBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <?php include 'includes/footer.php'; ?>
 
 <script>
@@ -2631,6 +2909,49 @@ $segments = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_segments WHERE statu
         function exportInsuranceData() {
             var filterData = $('#ajaxFilterForm').serialize();
             window.location.href = 'insurance.php?action=export_excel&' + filterData;
+        }
+
+        function formatDisplayDate(dateStr) {
+            if (!dateStr || dateStr === '0000-00-00') return '-';
+            const d = new Date(dateStr + 'T00:00:00');
+            return isNaN(d) ? dateStr : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        }
+
+        function openRenewModal(id, policy, currentDate) {
+            document.getElementById('renew_id').value = id;
+            document.getElementById('renew_entity').textContent = policy;
+            document.getElementById('renew_current_date').value = formatDisplayDate(currentDate);
+            const newDate = document.getElementById('new_expiry_date');
+            newDate.value = '';
+            newDate.min = (currentDate && currentDate !== '0000-00-00') ? currentDate : '';
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('renewModal')).show();
+        }
+
+        function viewRenewHistory(id, policy) {
+            const body = document.getElementById('historyBody');
+            document.getElementById('history_entity').textContent = policy;
+            body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Loading...</td></tr>';
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('renewHistoryModal')).show();
+
+            $.post('insurance.php', { ajax_renew_history: 1, id: id }, function (res) {
+                if (res.status !== 'success') {
+                    body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">' + res.message + '</td></tr>';
+                    return;
+                }
+                if (!res.history.length) {
+                    body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">No renewal history found.</td></tr>';
+                    return;
+                }
+                body.innerHTML = res.history.map((h, i) => `
+                    <tr>
+                        <td class="ps-4">${i + 1}</td>
+                        <td>${h.old_expiry_date}</td>
+                        <td><span class="text-success fw-semibold">${h.new_expiry_date}</span></td>
+                        <td>${h.remarks || '-'}</td>
+                        <td>${h.renewed_by}</td>
+                        <td class="pe-4">${h.renewed_on}</td>
+                    </tr>`).join('');
+            }, 'json');
         }
 
         $(document).ready(function() {

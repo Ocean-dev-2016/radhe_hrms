@@ -9,17 +9,26 @@ if (($_SESSION['role'] ?? '') === 'Plan Maker') {
 }
 
 // --- FETCH DYNAMIC STATS ---
-$total_companies = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_vendors_companies")[0]->total ?? 0;
-$total_consumers = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_vendors_consumers")[0]->total ?? 0;
-$total_dsc = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_dsc")[0]->total ?? 0;
+$scope_branch = dataScopeOfficeBranchSql('office_branch');
+$scope_companies = dataScopeEmployeeOrBranchWhere('', $scope_branch);
+$scope_consumers = dataScopeEmployeeOrBranchWhere('', $scope_branch);
+$scope_dsc = dataScopeEmployeeOrBranchWhere('', "(entity_name IN (SELECT company_name FROM tbl_vendors_companies WHERE $scope_branch AND company_name != '' AND company_name IS NOT NULL) OR (company_code != '' AND company_code IS NOT NULL AND company_code IN (SELECT company_code FROM tbl_vendors_companies WHERE $scope_branch AND company_code != '' AND company_code IS NOT NULL)))");
+$scope_insurance = dataScopeEmployeeOrBranchWhere('', "((company_id IN (SELECT id FROM tbl_vendors_companies WHERE $scope_branch)) OR (consumer_id IN (SELECT id FROM tbl_vendors_consumers WHERE $scope_branch)))");
+$scope_labour_insp = dataScopeEmployeeOrBranchWhere('', "company_id IN (SELECT id FROM tbl_vendors_companies WHERE $scope_branch)");
+$scope_labour_lic = dataScopeEmployeeOrBranchWhere('', "company_id IN (SELECT id FROM tbl_vendors_companies WHERE $scope_branch)");
+$scope_stability = dataScopeEmployeeOrBranchWhere('', "(company_name != '' AND company_name IS NOT NULL AND company_name IN (SELECT company_name FROM tbl_vendors_companies WHERE $scope_branch AND company_name != '' AND company_name IS NOT NULL))");
+
+$total_companies = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_vendors_companies WHERE 1=1 $scope_companies")[0]->total ?? 0;
+$total_consumers = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_vendors_consumers WHERE 1=1 $scope_consumers")[0]->total ?? 0;
+$total_dsc = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_dsc WHERE 1=1 $scope_dsc")[0]->total ?? 0;
 
 // Unified Insurance Count
-$total_insurance = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_insurance")[0]->total ?? 0;
-$total_ins_v = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_insurance WHERE insurance_type='Vehicle'")[0]->total ?? 0;
+$total_insurance = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_insurance WHERE 1=1 $scope_insurance")[0]->total ?? 0;
+$total_ins_v = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_insurance WHERE insurance_type='Vehicle' $scope_insurance")[0]->total ?? 0;
 
 // Compliance Stats
-$total_labour_insp = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_labour_inspections")[0]->total ?? 0;
-$total_labour_lic = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_labour_licenses")[0]->total ?? 0;
+$total_labour_insp = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_labour_inspections WHERE 1=1 $scope_labour_insp")[0]->total ?? 0;
+$total_labour_lic = $ai_db->aiGetQueryObj("SELECT COUNT(id) as total FROM tbl_labour_licenses WHERE 1=1 $scope_labour_lic")[0]->total ?? 0;
 $total_compliance = $total_labour_insp + $total_labour_lic;
 
 // Calculate Ratios for Chart
@@ -47,7 +56,7 @@ if ($can_view_dsc) {
         SELECT id, entity_name AS name, certification_name, email, phone,
                dsc_date AS expiry, DATEDIFF(dsc_date, '$today') AS days_left
         FROM tbl_dsc
-        WHERE dsc_date BETWEEN '$month_start' AND '$month_end'
+        WHERE dsc_date BETWEEN '$month_start' AND '$month_end' $scope_dsc
         ORDER BY dsc_date ASC
     ");
     $expiry_sections[] = ['title' => 'DSC Expiring This Month', 'icon' => 'ti-signature', 'color' => 'warning', 'link' => 'dsc.php', 'rows' => $dsc_expiring, 'is_dsc' => true];
@@ -64,8 +73,8 @@ if ($can_view_stability) {
                    $stability_expiry_sql AS expiry,
                    DATEDIFF($stability_expiry_sql, '$today') AS days_left
             FROM tbl_stability
-            WHERE (expiry_date IS NOT NULL AND expiry_date != '0000-00-00')
-               OR (stability_date IS NOT NULL AND stability_date != '0000-00-00')
+            WHERE ((expiry_date IS NOT NULL AND expiry_date != '0000-00-00')
+               OR (stability_date IS NOT NULL AND stability_date != '0000-00-00')) $scope_stability
         ) s
         WHERE expiry BETWEEN '$month_start' AND '$month_end'
         ORDER BY expiry ASC
@@ -336,7 +345,7 @@ include 'includes/sidebar.php';
                                 </thead>
                                 <tbody>
                                     <?php
-                                    $recent_tx = $ai_db->aiGetQueryObj("SELECT proposer_name, insurance_type as type, policy_no, gross_premium, status FROM tbl_insurance ORDER BY id DESC LIMIT 5");
+                                    $recent_tx = $ai_db->aiGetQueryObj("SELECT proposer_name, insurance_type as type, policy_no, gross_premium, status FROM tbl_insurance WHERE 1=1 $scope_insurance ORDER BY id DESC LIMIT 5");
                                     if (empty($recent_tx)) {
                                         echo '<tr><td colspan="6" class="text-center py-5 text-muted">No recent records found. Start adding policies to see them here.</td></tr>';
                                     } else {

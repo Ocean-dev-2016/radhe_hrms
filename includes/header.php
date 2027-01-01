@@ -48,6 +48,38 @@
 
     <!-- Toastr CSS -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/toastr.js/latest/toastr.min.css">
+    <style>
+        #toast-container {
+            z-index: 99999 !important;
+        }
+        #toast-container > div {
+            opacity: 1 !important;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15) !important;
+            border-radius: 8px !important;
+            padding-right: 40px !important;
+        }
+        #toast-container .toast-close-button {
+            position: absolute !important;
+            right: 12px !important;
+            top: 50% !important;
+            transform: translateY(-50%) !important;
+            background: transparent !important;
+            border: none !important;
+            box-shadow: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            width: 24px !important;
+            height: 24px !important;
+            line-height: 24px !important;
+            font-size: 20px !important;
+            color: #ffffff !important;
+            opacity: 0.85 !important;
+            text-shadow: none !important;
+        }
+        #toast-container .toast-close-button:hover {
+            opacity: 1 !important;
+        }
+    </style>
 
     <!-- SweetAlert2 CSS -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
@@ -185,7 +217,13 @@
             $admin_data = $ai_db->aiGetQueryObj("SELECT * FROM tbl_users WHERE id='$admin_id' LIMIT 1")[0] ?? null;
             $user_display_name = $admin_data->name ?? $admin_data->username ?? 'User';
             $user_email = $admin_data->email ?? $_SESSION['email'] ?? 'user@example.com';
-            $admin_pic = ($admin_data && $admin_data->logo) ? 'assets/img/profiles/' . $admin_data->logo : 'assets/img/users/user-01.jpg';
+            if ($admin_data && !empty($admin_data->profile_pic)) {
+                $admin_pic = 'assets/img/users/' . $admin_data->profile_pic;
+            } elseif ($admin_data && !empty($admin_data->logo)) {
+                $admin_pic = 'assets/img/profiles/' . $admin_data->logo;
+            } else {
+                $admin_pic = 'assets/img/users/user-01.jpg';
+            }
         }
         ?>
         <!-- Topbar Start -->
@@ -289,8 +327,10 @@
                             </div>
                             <a class="dropdown-item rounded-3 py-2" href="profile.php"><i
                                     class="ti ti-user-circle me-2 text-primary fs-18"></i>My Profile</a>
+                            <?php if (($_SESSION['user_type'] ?? '') === 'admin'): ?>
                             <a class="dropdown-item rounded-3 py-2" href="settings.php"><i
                                     class="ti ti-settings me-2 text-info fs-18"></i>Settings</a>
+                            <?php endif; ?>
                             <div class="dropdown-divider"></div>
                             <a class="dropdown-item rounded-3 py-2 text-danger" href="logout.php"><i
                                     class="ti ti-logout me-2 fs-18"></i>Logout</a>

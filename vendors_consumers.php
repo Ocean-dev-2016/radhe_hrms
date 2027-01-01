@@ -32,24 +32,14 @@ $redirection_url = "vendors_consumers.php";
 // --- ROLE & USER RESTRICTION HELPER ---
 function getVendorConsumerBranchWhere($table_alias = '')
 {
-    global $ai_db;
-    $user_type = $_SESSION['user_type'] ?? '';
-    if ($user_type === 'admin') {
-        return ""; // Admin can view all consumers
-    }
-
-    $user_id = intval($_SESSION['id'] ?? 0);
-    $prefix = $table_alias ? "$table_alias." : "";
-
-    // For non-admin (Branch Manager / User), strictly show records created or updated by this logged-in user
-    if ($user_id > 0) {
-        return " AND ({$prefix}created_by = '$user_id' OR {$prefix}updated_by = '$user_id')";
-    }
-
-    return " AND 1=0"; // If no logged-in user id, deny access
+    $column = $table_alias ? "$table_alias.office_branch" : "office_branch";
+    return dataScopeEmployeeOrBranchWhere($table_alias, dataScopeOfficeBranchSql($column));
 }
 // --- HANDLE POST ACTIONS ---
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getVendorConsumerBranchWhere(), $redirection_url, "You do not have permission to update this consumer.");
+    }
     $name = addslashes($_POST['name']);
     $email = addslashes($_POST['email']);
     $phone = addslashes($_POST['phone']);
@@ -70,13 +60,28 @@ if (isset($_POST['btn_submit'])) {
         exit;
     }
 
-    $branch = addslashes($_POST['office_branch'] ?? ($_SESSION['branch'] ?? 'Rajkot'));
-    if ($branch === 'All' || empty($branch)) {
-        $branch = 'Rajkot';
+    $is_admin_user = (($_SESSION['user_type'] ?? '') === 'admin');
+    if ($is_admin_user) {
+        $branch = trim($_POST['office_branch'] ?? '');
+        $branch_esc = addslashes($branch);
+        $branch_ok = $branch !== '' ? $ai_db->aiGetQueryObj("SELECT id FROM tbl_branches WHERE LOWER(name)=LOWER('$branch_esc') AND status='active' LIMIT 1") : [];
+        if (empty($branch_ok)) {
+            $_SESSION['error'] = "Please select a valid office branch.";
+            $ai_core->aiGoPage($redirection_url . "?mode=$mode&id=$id");
+            exit;
+        }
+        $branch = $branch_esc;
+    } else {
+        $branch = trim($_SESSION['branch'] ?? '');
+        if ($branch === '' || strtolower($branch) === 'all') {
+            $branch = 'Rajkot';
+        }
+        $branch = addslashes($branch);
     }
 
     $current_logged_user_id = $_SESSION['id'] ?? '';
 
+    $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
     if ($mode === "add") {
         $sql = "INSERT INTO $table SET name='$name', email='$email', phone='$phone', address='$address', status='$status', office_branch='$branch', created_by='$current_logged_user_id'";
         $msg = 1;
@@ -86,6 +91,9 @@ if (isset($_POST['btn_submit'])) {
     }
 
     $ai_db->aiQuery($sql);
+    if ($mode !== "add") {
+        aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Vendors Consumers', $old_audit_row, 'update');
+    }
     $ai_core->aiGoPage($redirection_url . "?msg=$msg");
 }
 
@@ -228,6 +236,12 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample') {
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$id' " . getVendorConsumerBranchWhere() . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this consumer.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $ai_db->aiQuery("DELETE FROM $table WHERE id='$id'");
     $ai_core->aiGoPage($redirection_url . "?msg=3");
 }
@@ -237,6 +251,7 @@ if (isset($_POST['ajax_fetch'])) {
     $where = " WHERE 1=1";
     $search = $_POST['search'] ?? '';
     $status_filter = $_POST['status_filter'] ?? '';
+    $branch_filter = trim($_POST['branch_filter'] ?? '');
     $page = isset($_POST['page']) ? intval($_POST['page']) : 1;
     $limit = 10;
     $offset = ($page - 1) * $limit;
@@ -246,6 +261,10 @@ if (isset($_POST['ajax_fetch'])) {
     }
     if (!empty($status_filter)) {
         $where .= " AND status = '$status_filter'";
+    }
+    if (($_SESSION['user_type'] ?? '') === 'admin' && !empty($branch_filter)) {
+        $bf_safe = mysqli_real_escape_string($ai_conn, $branch_filter);
+        $where .= " AND office_branch = '$bf_safe'";
     }
 
     $where .= getVendorConsumerBranchWhere();
@@ -285,6 +304,9 @@ if (isset($_POST['ajax_fetch'])) {
                             <?php if ($ai_core->aiCheckPermission('vendors_consumers', 'edit')): ?>
                                 <a class="dropdown-item py-2" href="vendors_consumers.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                         class="ti ti-edit me-2 text-info"></i> Edit</a>
+                            <?php endif; ?>
+                            <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Vendors Consumers', $row->id)): ?>
+                            <a class="dropdown-item py-2" href="javascript:void(0);" onclick="openAuditHistoryModal('Vendors Consumers', <?php echo intval($row->id); ?>)"><i class="ti ti-history me-2 text-primary"></i> Updated History</a>
                             <?php endif; ?>
                             <?php if ($ai_core->aiCheckPermission('vendors_consumers', 'delete')): ?>
                                 <div class="dropdown-divider"></div>
@@ -348,7 +370,7 @@ if (isset($_POST['ajax_fetch'])) {
             </ul>
         </nav>
 <?php endif;
-    $pagination_html = ob_get_clean();
+    $pagination_html = listPagerBar($offset, $limit, $total_records, ob_get_clean());
 
     echo json_encode([
         'status' => 'success',
@@ -377,6 +399,8 @@ if ($mode === 'list') {
     $total_pages = ceil($total_records / $limit);
     $list_data = $ai_db->aiGetQueryObj("SELECT * FROM $table $init_where ORDER BY id DESC LIMIT $limit");
 }
+
+$branches_list = $ai_db->aiGetQueryObj("SELECT * FROM tbl_branches WHERE status='active' ORDER BY sort_order ASC, name ASC");
 
 if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
     $branch_check = getVendorConsumerBranchWhere();
@@ -444,12 +468,24 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                                     <option value="inactive">Inactive</option>
                                 </select>
                             </div>
-                            <div class="col-md-2">
-                                <button type="submit" class="btn btn-filter-standard w-100">Filter</button>
-                            </div>
+                            <?php if (($_SESSION['user_type'] ?? '') === 'admin'):
+                                $filter_branches = $ai_db->aiGetQueryObj("SELECT name FROM tbl_branches WHERE status='active' ORDER BY sort_order ASC, name ASC");
+                            ?>
                             <div class="col-md-3">
-                                <button type="button" onclick="resetFilters()" class="btn btn-premium-reset w-100">
-                                    <i class="ti ti-refresh"></i> Reset Filters
+                                <select name="branch_filter" id="branchFilter" class="form-select select2-no-search"
+                                    data-placeholder="Select a Branch"
+                                    onchange="loadData(1)">
+                                    <option value="">All Branches</option>
+                                    <?php if (!empty($filter_branches)): foreach ($filter_branches as $fb): ?>
+                                        <option value="<?= htmlspecialchars($fb->name) ?>"><?= htmlspecialchars($fb->name) ?></option>
+                                    <?php endforeach; endif; ?>
+                                </select>
+                            </div>
+                            <?php endif; ?>
+                            <div class="col-md-2 d-flex gap-2">
+                                <button type="submit" class="btn btn-filter-standard w-100">Filter</button>
+                                <button type="button" onclick="resetFilters()" class="btn btn-premium-reset px-3" title="Reset Filters">
+                                    <i class="ti ti-refresh"></i>
                                 </button>
                             </div>
                         </form>
@@ -505,6 +541,11 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                                                                 href="vendors_consumers.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                     class="ti ti-edit me-2 text-info"></i> Edit</a>
                                                         <?php endif; ?>
+                                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Vendors Consumers', $row->id)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                            onclick="openAuditHistoryModal('Vendors Consumers', <?php echo intval($row->id); ?>)"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                                                        <?php endif; ?>
                                                         <?php if ($ai_core->aiCheckPermission('vendors_consumers', 'delete')): ?>
                                                             <div class="dropdown-divider"></div>
                                                             <a class="dropdown-item py-2 text-danger"
@@ -523,7 +564,9 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                     </div>
                 </div>
                 <div class="card-footer bg-white border-top-0 p-3" id="paginationContainer">
-                    <?php if ($total_pages > 1): ?>
+                    <?php
+                    ob_start();
+                    if ($total_pages > 1): ?>
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
@@ -547,7 +590,9 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                                         href="javascript:void(0)" onclick="loadData(2)">Next</a></li>
                             </ul>
                         </nav>
-                    <?php endif; ?>
+                    <?php endif;
+                    echo listPagerBar(0, $limit, $total_records, ob_get_clean());
+                    ?>
                 </div>
             </div>
 
@@ -595,6 +640,42 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                             <textarea name="address" class="form-control" rows="1"
                                 placeholder="Enter Full Contact Address"><?php echo $data->address ?? ''; ?></textarea>
                         </div>
+                        <?php if (isset($_SESSION['user_type']) && $_SESSION['user_type'] === 'admin'): ?>
+                            <div class="col-md-4">
+                                <label class="form-label">Branch <span class="text-danger">*</span></label>
+                                <select name="office_branch" class="form-select select2-no-search" required>
+                                    <option value="">Select Branch</option>
+                                    <?php
+                                    if (!empty($branches_list)) {
+                                        foreach ($branches_list as $b) {
+                                            $curr_val = $data->office_branch ?? '';
+                                            $selected = ($curr_val == $b->id || strcasecmp(trim((string) $curr_val), trim($b->name)) === 0) ? 'selected' : '';
+                                            echo "<option value=\"" . htmlspecialchars($b->name) . "\" $selected>" . htmlspecialchars($b->name) . "</option>";
+                                        }
+                                    }
+                                    ?>
+                                </select>
+                            </div>
+                        <?php else: ?>
+                            <?php
+                            $user_branch = trim($_SESSION['branch'] ?? '');
+                            $assigned_branch = ($data && !empty($data->office_branch)) ? $data->office_branch : $user_branch;
+                            $display_branch_name = $assigned_branch;
+                            if (!empty($branches_list)) {
+                                foreach ($branches_list as $b) {
+                                    if ($assigned_branch == $b->id || strcasecmp(trim((string) $assigned_branch), trim($b->name)) === 0) {
+                                        $display_branch_name = $b->name;
+                                        break;
+                                    }
+                                }
+                            }
+                            ?>
+                            <div class="col-md-4">
+                                <label class="form-label">Branch</label>
+                                <input type="text" class="form-control" value="<?php echo strtoupper(htmlspecialchars($display_branch_name)); ?>" readonly style="background-color: #e9ecef; cursor: not-allowed;">
+                                <input type="hidden" name="office_branch" value="<?php echo htmlspecialchars($assigned_branch); ?>">
+                            </div>
+                        <?php endif; ?>
                         <div class="col-md-4">
                             <label class="form-label">Status</label>
                             <select name="status" class="form-select select2-no-search">
@@ -716,6 +797,7 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
 
     function resetFilters() {
         document.getElementById('filterForm').reset();
+        $('#filterForm .form-select').val('').trigger('change');
         loadData(1);
     }
 

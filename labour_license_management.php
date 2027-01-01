@@ -28,34 +28,12 @@ $table = "tbl_labour_licenses";
 $redirection_url = "labour_license_management.php";
 
 // --- ROLE & USER RESTRICTION HELPER ---
-function getLabourLicenseBranchWhere($table_alias = 't')
+function getLabourLicenseBranchWhere($table_alias = '')
 {
-    global $ai_db;
-    $user_type = $_SESSION['user_type'] ?? '';
-    if ($user_type === 'admin') {
-        return ""; // Admin can view all records
-    }
-
-    $user_branch = trim($_SESSION['branch'] ?? '');
     $prefix = $table_alias ? "$table_alias." : "";
-
-    // Strictly filter purely based on company's office_branch (case-insensitive & matches branch name or ID)
-    if (!empty($user_branch) && strtolower($user_branch) !== 'all') {
-        $user_branch_esc = addslashes($user_branch);
-        $branch_obj = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_branches WHERE LOWER(name)=LOWER('$user_branch_esc') LIMIT 1");
-        $branch_id = !empty($branch_obj) ? $branch_obj[0]->id : 0;
-
-        $branch_conditions = ["LOWER(TRIM(office_branch)) = LOWER(TRIM('$user_branch_esc'))"];
-        if ($branch_id > 0) {
-            $branch_conditions[] = "office_branch = '$branch_id'";
-        }
-
-        $branch_subquery = "SELECT id FROM tbl_vendors_companies WHERE (" . implode(" OR ", $branch_conditions) . ")";
-
-        return " AND {$prefix}company_id IN ($branch_subquery)";
-    }
-
-    return " AND 1=0";
+    $branch_sql = dataScopeOfficeBranchSql('office_branch');
+    $branch_filter = "{$prefix}company_id IN (SELECT id FROM tbl_vendors_companies WHERE $branch_sql)";
+    return dataScopeEmployeeOrBranchWhere($table_alias, $branch_filter);
 }
 
 $mode = $_REQUEST['mode'] ?? 'list';
@@ -90,7 +68,7 @@ if (isset($_POST['ajax_fetch'])) {
     $total_pages = ceil($total_records / $limit);
 
     $sql = "SELECT t.*, c.company_name as company_name FROM $table t LEFT JOIN tbl_vendors_companies c ON t.company_id = c.id $where ORDER BY t.id DESC LIMIT $limit OFFSET $offset";
-    $list_data = $ai_db->aiGetQueryObj($sql);
+    $list_data = attachLicenseRenewCounts($ai_db->aiGetQueryObj($sql));
 
     ob_start();
     if (empty($list_data)) {
@@ -136,6 +114,21 @@ if (isset($_POST['ajax_fetch'])) {
                                     href="labour_license_management.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                         class="ti ti-edit me-2 text-info"></i> Edit</a>
                             <?php endif; ?>
+                            <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Labour License', $row->id)): ?>
+                            <a class="dropdown-item py-2" href="javascript:void(0);"
+                                onclick="openAuditHistoryModal('Labour License', <?php echo intval($row->id); ?>)"><i
+                                    class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                            <?php endif; ?>
+                            <?php if (isLicenseRenewable($row->license_date) && $ai_core->aiCheckPermission('labour_license', 'edit')): ?>
+                                <a class="dropdown-item py-2" href="javascript:void(0)"
+                                    onclick="openRenewModal(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->company_name ?? ''), ENT_QUOTES); ?>', '<?php echo $row->license_date; ?>')"><i
+                                        class="ti ti-refresh me-2 text-success"></i> Renew</a>
+                            <?php endif; ?>
+                            <?php if ($row->renew_count > 0): ?>
+                                <a class="dropdown-item py-2" href="javascript:void(0)"
+                                    onclick="viewRenewHistory(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->company_name ?? ''), ENT_QUOTES); ?>')"><i
+                                        class="ti ti-history me-2 text-primary"></i> Renewal History</a>
+                            <?php endif; ?>
                             <?php if ($ai_core->aiCheckPermission('labour_license', 'delete')): ?>
                                 <div class="dropdown-divider"></div>
                                 <a class="dropdown-item py-2 text-danger"
@@ -167,13 +160,132 @@ if (isset($_POST['ajax_fetch'])) {
             </ul>
         </nav>
 <?php endif;
-    $pagination_html = ob_get_clean();
+    $pagination_html = listPagerBar($offset, $limit, $total_records, ob_get_clean());
 
     echo json_encode(['status' => 'success', 'table' => $table_html, 'pagination' => $pagination_html]);
     exit;
 }
 
+function isLicenseRenewable($expiry_date) {
+    if (empty($expiry_date) || $expiry_date === '0000-00-00') {
+        return false;
+    }
+    $renew_from = date('Y-m-d', strtotime($expiry_date . ' -1 month'));
+    return date('Y-m-d') >= $renew_from;
+}
+
+function attachLicenseRenewCounts($list_data) {
+    global $ai_db;
+    if (empty($list_data) || !is_array($list_data)) {
+        return $list_data;
+    }
+    foreach ($list_data as $row) {
+        $row->renew_count = 0;
+    }
+    if (empty($ai_db->aiGetQueryObj("SHOW TABLES LIKE 'tbl_labour_license_renewal_history'"))) {
+        return $list_data;
+    }
+    $ids = implode(',', array_map('intval', array_column($list_data, 'id')));
+    $counts = $ai_db->aiGetQueryObj("SELECT license_id, COUNT(*) AS cnt FROM tbl_labour_license_renewal_history WHERE license_id IN ($ids) GROUP BY license_id");
+    $count_map = [];
+    foreach ((array) $counts as $c) {
+        $count_map[$c->license_id] = (int) $c->cnt;
+    }
+    foreach ($list_data as $row) {
+        $row->renew_count = $count_map[$row->id] ?? 0;
+    }
+    return $list_data;
+}
+
+// --- HANDLE RENEW ---
+if (isset($_POST['btn_renew'])) {
+    if (!$ai_core->aiCheckPermission('labour_license', 'edit')) {
+        $_SESSION['error'] = "You do not have permission to renew Labour License records.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $renew_id = intval($_POST['renew_id'] ?? 0);
+    $new_expiry = trim($_POST['new_expiry_date'] ?? '');
+    $renew_remarks = addslashes(trim($_POST['renew_remarks'] ?? ''));
+    $new_expiry_dt = DateTime::createFromFormat('Y-m-d', $new_expiry);
+
+    if ($renew_id <= 0 || !$new_expiry_dt || $new_expiry_dt->format('Y-m-d') !== $new_expiry) {
+        $_SESSION['error'] = "Please select a valid new expiry date.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $res = $ai_db->aiGetQueryObj("SELECT id, license_date FROM $table WHERE id='$renew_id' " . getLabourLicenseBranchWhere() . " LIMIT 1");
+    if (empty($res)) {
+        $_SESSION['error'] = "Labour License record not found.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    $old_expiry = $res[0]->license_date;
+    if (!isLicenseRenewable($old_expiry)) {
+        $_SESSION['error'] = "Renewal is allowed only within 1 month before the license date.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
+
+    if (empty($ai_db->aiGetQueryObj("SHOW TABLES LIKE 'tbl_labour_license_renewal_history'"))) {
+        $ai_db->aiQuery("CREATE TABLE IF NOT EXISTS `tbl_labour_license_renewal_history` (
+            `id` INT(11) NOT NULL AUTO_INCREMENT,
+            `license_id` INT(11) NOT NULL,
+            `old_expiry_date` DATE DEFAULT NULL,
+            `new_expiry_date` DATE NOT NULL,
+            `remarks` TEXT DEFAULT NULL,
+            `renewed_by` VARCHAR(255) DEFAULT NULL,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            KEY `idx_license_id` (`license_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
+
+    $old_expiry_sql = (!empty($old_expiry) && $old_expiry != '0000-00-00') ? "'$old_expiry'" : "NULL";
+    $admin_name = addslashes($_SESSION['username'] ?? 'Admin');
+
+    $history_sql = "INSERT INTO tbl_labour_license_renewal_history SET license_id='$renew_id', old_expiry_date=$old_expiry_sql, new_expiry_date='$new_expiry', remarks='$renew_remarks', renewed_by='$admin_name'";
+
+    if ($ai_db->aiQuery($history_sql) && $ai_db->aiQuery("UPDATE $table SET license_date='$new_expiry' WHERE id='$renew_id'")) {
+        $_SESSION['success'] = "Labour License renewed successfully. New license date: " . date('d M Y', strtotime($new_expiry));
+    } else {
+        $_SESSION['error'] = "Failed to renew Labour License: " . mysqli_error($ai_conn);
+    }
+    $ai_core->aiGoPage($redirection_url);
+    exit;
+}
+
+// --- AJAX RENEWAL HISTORY ---
+if (isset($_POST['ajax_renew_history'])) {
+    $history_id = intval($_POST['id'] ?? 0);
+    $owner = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$history_id' " . getLabourLicenseBranchWhere() . " LIMIT 1");
+    if (empty($owner)) {
+        echo json_encode(['status' => 'error', 'message' => 'Record not found.']);
+        exit;
+    }
+
+    $history = $ai_db->aiGetQueryObj("SELECT * FROM tbl_labour_license_renewal_history WHERE license_id='$history_id' ORDER BY id DESC");
+    $rows = [];
+    foreach ((array) $history as $h) {
+        $rows[] = [
+            'old_expiry_date' => (!empty($h->old_expiry_date) && $h->old_expiry_date != '0000-00-00') ? date('d M Y', strtotime($h->old_expiry_date)) : '-',
+            'new_expiry_date' => date('d M Y', strtotime($h->new_expiry_date)),
+            'remarks' => htmlspecialchars($h->remarks),
+            'renewed_by' => htmlspecialchars($h->renewed_by),
+            'renewed_on' => date('d M Y h:i A', strtotime($h->created_at)),
+        ];
+    }
+    echo json_encode(['status' => 'success', 'history' => $rows]);
+    exit;
+}
+
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getLabourLicenseBranchWhere(), $redirection_url, "You do not have permission to update this licence record.");
+    }
     $company_id = intval($_POST['company_id'] ?? 0);
     $license_number = addslashes($_POST['license_number'] ?? '');
     $license_date = $_POST['license_date'] ?? '';
@@ -186,6 +298,8 @@ if (isset($_POST['btn_submit'])) {
         $ai_core->aiGoPage($redirection_url . "?mode=$mode&id=$id");
         exit;
     }
+
+    dataScopeRequireCompany($redirection_url . "?mode=$mode&id=$id", "You can only use companies from your branch.", $company_id);
 
     $remarks = addslashes($_POST['remarks']);
     $status = $_POST['status'] ?? 'Active';
@@ -225,24 +339,29 @@ if (isset($_POST['btn_submit'])) {
         }
     }
 
+    $current_logged_user_id = $_SESSION['id'] ?? '';
+    $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
     if ($mode === "add") {
         $sql = "INSERT INTO $table SET 
                 company_id='$company_id', license_number='$license_number', 
                 license_date='$license_date', license_type='$license_type', 
                 remarks='$remarks', attachment='$attachment', 
-                attachment_history='$attachment_history', status='$status'";
+                attachment_history='$attachment_history', status='$status', created_by='$current_logged_user_id'";
         $msg = 1;
     } else {
         $sql = "UPDATE $table SET 
                 company_id='$company_id', license_number='$license_number', 
                 license_date='$license_date', license_type='$license_type', 
                 remarks='$remarks', attachment='$attachment', 
-                attachment_history='$attachment_history', status='$status' 
+                attachment_history='$attachment_history', status='$status', updated_by='$current_logged_user_id' 
                 WHERE id='$id'";
         $msg = 2;
     }
 
     if ($ai_db->aiQuery($sql)) {
+        if ($mode !== "add") {
+            aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Labour License', $old_audit_row, 'update');
+        }
         $ai_core->aiGoPage($redirection_url . "?msg=$msg");
     } else {
         $error = mysqli_error($ai_conn);
@@ -322,7 +441,7 @@ if (isset($_POST['btn_import'])) {
                 return trim((string) ($row[$idx] ?? ''));
             };
 
-            $companies_lookup = $ai_db->aiGetQueryObj("SELECT id, company_name FROM tbl_vendors_companies");
+            $companies_lookup = $ai_db->aiGetQueryObj("SELECT id, company_name FROM tbl_vendors_companies WHERE 1=1" . dataScopeCompanyWhere());
             $company_map = [];
             foreach ($companies_lookup as $c) {
                 $company_map[$normalize_col($c->company_name)] = $c->id;
@@ -351,10 +470,11 @@ if (isset($_POST['btn_import'])) {
                     $status = 'Active';
                 }
 
+                $current_logged_user_id = $_SESSION['id'] ?? '';
                 $sql = "INSERT INTO $table SET 
                         company_id='$company_id', license_number='$license_number', 
                         license_date='$license_date', license_type='$license_type', 
-                        remarks='$remarks', attachment='', attachment_history='[]', status='$status'";
+                        remarks='$remarks', attachment='', attachment_history='[]', status='$status', created_by='$current_logged_user_id'";
 
                 if ($ai_db->aiQuery($sql)) {
                     $count++;
@@ -451,6 +571,12 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample') {
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$id' " . getLabourLicenseBranchWhere() . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this licence record.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $ai_db->aiQuery("DELETE FROM $table WHERE id='$id'");
     $ai_core->aiGoPage($redirection_url . "?msg=3");
 }
@@ -459,19 +585,7 @@ include 'includes/header.php';
 include 'includes/sidebar.php';
 
 // Fetch Companies for dropdown (Filtered by Branch for non-admin)
-$comp_where = " WHERE status='Active'";
-$u_branch = trim($_SESSION['branch'] ?? '');
-if (isset($_SESSION['user_type']) && $_SESSION['user_type'] !== 'admin' && !empty($u_branch) && strtolower($u_branch) !== 'all') {
-    $u_branch_esc = addslashes($u_branch);
-    $b_obj = $ai_db->aiGetQueryObj("SELECT id FROM tbl_branches WHERE LOWER(name)=LOWER('$u_branch_esc') LIMIT 1");
-    $b_id = !empty($b_obj) ? $b_obj[0]->id : 0;
-
-    $comp_branch_conds = ["LOWER(TRIM(office_branch)) = LOWER(TRIM('$u_branch_esc'))"];
-    if ($b_id > 0) {
-        $comp_branch_conds[] = "office_branch = '$b_id'";
-    }
-    $comp_where .= " AND (" . implode(" OR ", $comp_branch_conds) . ")";
-}
+$comp_where = " WHERE status='Active'" . dataScopeCompanyWhere();
 $companies = $ai_db->aiGetQueryObj("SELECT id, company_name as name, labour_license_number FROM tbl_vendors_companies $comp_where ORDER BY company_name ASC");
 
 // Fetch for Edit
@@ -513,7 +627,7 @@ if ($mode === 'list') {
     $total_res = $ai_db->aiGetQueryObj("SELECT COUNT(*) as total FROM $table t LEFT JOIN tbl_vendors_companies c ON t.company_id = c.id WHERE 1=1 $branch_w_join");
     $total_records = $total_res[0]->total;
     $total_pages = ceil($total_records / $limit);
-    $list_data = $ai_db->aiGetQueryObj("SELECT t.*, c.company_name as company_name FROM $table t LEFT JOIN tbl_vendors_companies c ON t.company_id = c.id WHERE 1=1 $branch_w_join ORDER BY t.id DESC LIMIT $limit");
+    $list_data = attachLicenseRenewCounts($ai_db->aiGetQueryObj("SELECT t.*, c.company_name as company_name FROM $table t LEFT JOIN tbl_vendors_companies c ON t.company_id = c.id WHERE 1=1 $branch_w_join ORDER BY t.id DESC LIMIT $limit"));
 }
 ?>
 
@@ -662,6 +776,21 @@ if ($mode === 'list') {
                                                                 href="labour_license_management.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                     class="ti ti-edit me-2 text-info"></i> Edit</a>
                                                         <?php endif; ?>
+                                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Labour License', $row->id)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                            onclick="openAuditHistoryModal('Labour License', <?php echo intval($row->id); ?>)"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                                                        <?php endif; ?>
+                                                        <?php if (isLicenseRenewable($row->license_date) && $ai_core->aiCheckPermission('labour_license', 'edit')): ?>
+                                                            <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                                onclick="openRenewModal(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->company_name ?? ''), ENT_QUOTES); ?>', '<?php echo $row->license_date; ?>')"><i
+                                                                    class="ti ti-refresh me-2 text-success"></i> Renew</a>
+                                                        <?php endif; ?>
+                                                        <?php if (!empty($row->renew_count) && $row->renew_count > 0): ?>
+                                                            <a class="dropdown-item py-2" href="javascript:void(0)"
+                                                                onclick="viewRenewHistory(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->company_name ?? ''), ENT_QUOTES); ?>')"><i
+                                                                    class="ti ti-history me-2 text-primary"></i> Renewal History</a>
+                                                        <?php endif; ?>
                                                         <?php if ($ai_core->aiCheckPermission('labour_license', 'delete')): ?>
                                                             <div class="dropdown-divider"></div>
                                                             <a class="dropdown-item py-2 text-danger"
@@ -680,7 +809,9 @@ if ($mode === 'list') {
                     </div>
                 </div>
                 <div class="card-footer bg-white border-top-0 p-3" id="paginationContainer">
-                    <?php if ($total_pages > 1): ?>
+                    <?php
+                    ob_start();
+                    if ($total_pages > 1): ?>
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
@@ -694,7 +825,9 @@ if ($mode === 'list') {
                                         href="javascript:void(0)" onclick="loadData(2)">Next</a></li>
                             </ul>
                         </nav>
-                    <?php endif; ?>
+                    <?php endif;
+                    echo listPagerBar(0, $limit, $total_records, ob_get_clean());
+                    ?>
                 </div>
             </div>
 
@@ -987,6 +1120,118 @@ if ($mode === 'list') {
             loadData(1);
         }, 500);
     });
+
+    function formatDisplayDate(dateStr) {
+        if (!dateStr || dateStr === '0000-00-00') return '-';
+        const d = new Date(dateStr + 'T00:00:00');
+        return isNaN(d) ? dateStr : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    function openRenewModal(id, company, currentDate) {
+        document.getElementById('renew_id').value = id;
+        document.getElementById('renew_entity').textContent = company;
+        document.getElementById('renew_current_date').value = formatDisplayDate(currentDate);
+        const newDate = document.getElementById('new_expiry_date');
+        newDate.value = '';
+        newDate.min = (currentDate && currentDate !== '0000-00-00') ? currentDate : '';
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('renewModal')).show();
+    }
+
+    function viewRenewHistory(id, company) {
+        const body = document.getElementById('historyBody');
+        document.getElementById('history_entity').textContent = company;
+        body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Loading...</td></tr>';
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('renewHistoryModal')).show();
+
+        $.post('labour_license_management.php', { ajax_renew_history: 1, id: id }, function (res) {
+            if (res.status !== 'success') {
+                body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">' + res.message + '</td></tr>';
+                return;
+            }
+            if (!res.history.length) {
+                body.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">No renewal history found.</td></tr>';
+                return;
+            }
+            body.innerHTML = res.history.map((h, i) => `
+                <tr>
+                    <td class="ps-4">${i + 1}</td>
+                    <td>${h.old_expiry_date}</td>
+                    <td><span class="text-success fw-semibold">${h.new_expiry_date}</span></td>
+                    <td>${h.remarks || '-'}</td>
+                    <td>${h.renewed_by}</td>
+                    <td class="pe-4">${h.renewed_on}</td>
+                </tr>`).join('');
+        }, 'json');
+    }
 </script>
+
+<!-- Renew Modal -->
+<div class="modal fade" id="renewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-soft-success py-3">
+                <h5 class="modal-title d-flex align-items-center text-success">
+                    <i class="ti ti-refresh me-2 fs-20"></i>Renew Labour License
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form action="labour_license_management.php" method="POST">
+                <input type="hidden" name="renew_id" id="renew_id">
+                <div class="modal-body p-4">
+                    <p class="mb-3"><span class="text-muted">Company:</span> <strong id="renew_entity"></strong></p>
+                    <div class="mb-3">
+                        <label class="form-label">Current License Date</label>
+                        <input type="text" id="renew_current_date" class="form-control" readonly>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">New License Date <span class="text-danger">*</span></label>
+                        <input type="date" name="new_expiry_date" id="new_expiry_date" class="form-control" required>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label">Remarks</label>
+                        <input type="text" name="renew_remarks" class="form-control" placeholder="Optional">
+                    </div>
+                </div>
+                <div class="modal-footer bg-light border-0">
+                    <button type="button" class="btn btn-white border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" name="btn_renew" class="btn btn-success px-4">
+                        <i class="ti ti-check me-1"></i>Renew
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Renewal History Modal -->
+<div class="modal fade" id="renewHistoryModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header py-3">
+                <h5 class="modal-title d-flex align-items-center">
+                    <i class="ti ti-history me-2 fs-20"></i>Renewal History - <span id="history_entity" class="ms-1"></span>
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="bg-light">
+                            <tr>
+                                <th class="ps-4">#</th>
+                                <th>Old Date</th>
+                                <th>New Date</th>
+                                <th>Remarks</th>
+                                <th>Renewed By</th>
+                                <th class="pe-4">Renewed On</th>
+                            </tr>
+                        </thead>
+                        <tbody id="historyBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
 
 <?php include 'includes/footer.php'; ?>

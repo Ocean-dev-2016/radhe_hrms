@@ -28,15 +28,20 @@ if (isset($_POST['btn_submit'])) {
         $inward_letter = $ai_core->aiUpload($_FILES['inward_letter'], 'uploads/plans/');
     }
 
+    $current_logged_user_id = $_SESSION['id'] ?? '';
+    $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
     if ($mode === "add") {
-        $sql = "INSERT INTO $table SET company_name='$company_name', address='$address', email='$email', phone='$phone', status='$status', assigned_date='$assigned_date', submitted_date='$submitted_date', inward_letter='$inward_letter'";
+        $sql = "INSERT INTO $table SET company_name='$company_name', address='$address', email='$email', phone='$phone', status='$status', assigned_date='$assigned_date', submitted_date='$submitted_date', inward_letter='$inward_letter', created_by='$current_logged_user_id'";
         $msg = 1;
     } else {
-        $sql = "UPDATE $table SET company_name='$company_name', address='$address', email='$email', phone='$phone', status='$status', assigned_date='$assigned_date', submitted_date='$submitted_date', inward_letter='$inward_letter' WHERE id='$id'";
+        $sql = "UPDATE $table SET company_name='$company_name', address='$address', email='$email', phone='$phone', status='$status', assigned_date='$assigned_date', submitted_date='$submitted_date', inward_letter='$inward_letter', updated_by='$current_logged_user_id' WHERE id='$id'";
         $msg = 2;
     }
 
     $ai_db->aiQuery($sql);
+    if ($mode !== "add") {
+        aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Plan Management', $old_audit_row, 'update');
+    }
     $ai_core->aiGoPage($redirection_url . "?msg=$msg");
 }
 
@@ -259,6 +264,11 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                                                         <a class="dropdown-item py-2"
                                                             href="plan_management.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                 class="ti ti-edit me-2"></i> Edit</a>
+                                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Plan Management', $row->id)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                            onclick="openAuditHistoryModal('Plan Management', <?php echo intval($row->id); ?>)"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                                                        <?php endif; ?>
                                                         <a class="dropdown-item py-2 text-danger"
                                                             href="plan_management.php?mode=delete&id=<?php echo $row->id; ?>"
                                                             onclick="return confirm('Delete?')"><i class="ti ti-trash me-2"></i>
@@ -272,6 +282,12 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                             </tbody>
                         </table>
                     </div>
+                </div>
+                <div class="card-footer bg-white border-top-0 p-3">
+                    <div class="text-muted small"><?php
+                    $plan_total = is_array($list_data) ? count($list_data) : 0;
+                    echo listShowingText(0, $plan_total > 0 ? $plan_total : 0, $plan_total);
+                    ?></div>
                 </div>
             </div>
 

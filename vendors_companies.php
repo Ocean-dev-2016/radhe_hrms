@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 include 'root/config.php';
 $ai_core->aiCheckLogin();
 
@@ -25,28 +25,8 @@ if ($mode == 'delete' && !$ai_core->aiCheckPermission('vendors_companies', 'dele
 // --- ROLE & BRANCH RESTRICTION HELPER ---
 function getVendorCompanyBranchWhere($table_alias = 't')
 {
-    global $ai_db;
-    $user_type = $_SESSION['user_type'] ?? '';
-    if ($user_type === 'admin') {
-        return ""; // Admin can view all companies
-    }
-
-    $user_branch = trim($_SESSION['branch'] ?? '');
-    if (empty($user_branch) || strtolower($user_branch) === 'all') {
-        return ""; // If branch is All, can view all
-    }
-
-    $user_branch_esc = addslashes($user_branch);
-
-    // Find branch id if user_branch is branch name
-    $branch_obj = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_branches WHERE name='$user_branch_esc' LIMIT 1");
-    $branch_id = !empty($branch_obj) ? $branch_obj[0]->id : 0;
-
-    if ($branch_id > 0) {
-        return " AND ($table_alias.office_branch = '$user_branch_esc' OR $table_alias.office_branch = '$branch_id')";
-    } else {
-        return " AND ($table_alias.office_branch = '$user_branch_esc')";
-    }
+    $column = $table_alias ? "$table_alias.office_branch" : "office_branch";
+    return dataScopeEmployeeOrBranchWhere($table_alias, dataScopeOfficeBranchSql($column));
 }
 
 // --- AJAX FETCH HANDLER ---
@@ -55,6 +35,7 @@ if (isset($_POST['ajax_fetch'])) {
     $where = " WHERE 1=1";
     $search = $_POST['search'] ?? '';
     $status_filter = $_POST['status_filter'] ?? '';
+    $branch_filter = trim($_POST['branch_filter'] ?? '');
     $page = isset($_POST['page']) ? intval($_POST['page']) : 1;
     $limit = 10;
     $offset = ($page - 1) * $limit;
@@ -64,6 +45,10 @@ if (isset($_POST['ajax_fetch'])) {
     }
     if (!empty($status_filter)) {
         $where .= " AND t.status = '$status_filter'";
+    }
+    if (($_SESSION['user_type'] ?? '') === 'admin' && !empty($branch_filter)) {
+        $bf_safe = mysqli_real_escape_string($ai_conn, $branch_filter);
+        $where .= " AND t.office_branch = '$bf_safe'";
     }
 
     $where .= getVendorCompanyBranchWhere('t');
@@ -177,6 +162,9 @@ if (isset($_POST['ajax_fetch'])) {
                                 <a class="dropdown-item py-2" href="vendors_companies.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                         class="ti ti-edit me-2 text-info"></i> Edit</a>
                             <?php endif; ?>
+                            <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Vendors Companies', $row->id)): ?>
+                            <a class="dropdown-item py-2" href="javascript:void(0);" onclick="openAuditHistoryModal('Vendors Companies', <?php echo intval($row->id); ?>)"><i class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                            <?php endif; ?>
                             <?php if ($ai_core->aiCheckPermission('vendors_companies', 'delete')): ?>
                                 <div class="dropdown-divider"></div>
                                 <a class="dropdown-item py-2 text-danger"
@@ -272,6 +260,9 @@ $data = null;
 
 // --- HANDLE POST ACTIONS ---
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getVendorCompanyBranchWhere(''), $redirection_url, "You do not have permission to update this company.");
+    }
     $company_code = addslashes($_POST['company_code'] ?? '');
     $company_name = addslashes($_POST['company_name'] ?? '');
     $owner_name = addslashes($_POST['owner_name'] ?? '');
@@ -406,6 +397,7 @@ if (isset($_POST['btn_submit'])) {
                 pan_card='$pan_card', 
                 status='$status'";
 
+    $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
     if ($mode === "add") {
         $sql = "INSERT INTO $table SET $set_sql, created_by='$current_logged_user_id'";
         $msg = 1;
@@ -415,6 +407,9 @@ if (isset($_POST['btn_submit'])) {
     }
 
     $ai_db->aiQuery($sql);
+    if ($mode !== "add") {
+        aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Vendors Companies', $old_audit_row, 'update');
+    }
     $ai_core->aiGoPage($redirection_url . "?msg=$msg");
 }
 
@@ -675,6 +670,12 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample') {
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT t.id FROM $table t WHERE t.id='$id' " . getVendorCompanyBranchWhere('t') . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this company.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $res = $ai_db->aiGetQueryObj("SELECT gst_certificate, pan_card FROM $table WHERE id='$id' LIMIT 1")[0] ?? null;
     if ($res) {
         if ($res->gst_certificate)
@@ -808,12 +809,24 @@ $branches_list = $ai_db->aiGetQueryObj("SELECT * FROM tbl_branches WHERE status=
                                     <option value="inactive">Inactive</option>
                                 </select>
                             </div>
-                            <div class="col-md-2">
-                                <button type="submit" class="btn btn-filter-standard w-100">Filter</button>
-                            </div>
+                            <?php if (($_SESSION['user_type'] ?? '') === 'admin'):
+                                $filter_branches = $ai_db->aiGetQueryObj("SELECT name FROM tbl_branches WHERE status='active' ORDER BY sort_order ASC, name ASC");
+                            ?>
                             <div class="col-md-3">
-                                <button type="button" onclick="resetFilters()" class="btn btn-premium-reset w-100">
-                                    <i class="ti ti-refresh"></i> Reset Filters
+                                <select name="branch_filter" id="branchFilter" class="form-select select2-no-search"
+                                    data-placeholder="Select a Branch"
+                                    onchange="loadData(1)">
+                                    <option value="">All Branches</option>
+                                    <?php if (!empty($filter_branches)): foreach ($filter_branches as $fb): ?>
+                                        <option value="<?= htmlspecialchars($fb->name) ?>"><?= htmlspecialchars($fb->name) ?></option>
+                                    <?php endforeach; endif; ?>
+                                </select>
+                            </div>
+                            <?php endif; ?>
+                            <div class="col-md-2 d-flex gap-2">
+                                <button type="submit" class="btn btn-filter-standard w-100">Filter</button>
+                                <button type="button" onclick="resetFilters()" class="btn btn-premium-reset px-3" title="Reset Filters">
+                                    <i class="ti ti-refresh"></i>
                                 </button>
                             </div>
                         </form>
@@ -953,6 +966,11 @@ $branches_list = $ai_db->aiGetQueryObj("SELECT * FROM tbl_branches WHERE status=
                                                             <a class="dropdown-item py-2"
                                                                 href="vendors_companies.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                     class="ti ti-edit me-2 text-info"></i> Edit</a>
+                                                        <?php endif; ?>
+                                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Vendors Companies', $row->id)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                            onclick="openAuditHistoryModal('Vendors Companies', <?php echo intval($row->id); ?>)"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Updated History</a>
                                                         <?php endif; ?>
                                                         <?php if ($ai_core->aiCheckPermission('vendors_companies', 'delete')): ?>
                                                             <div class="dropdown-divider"></div>

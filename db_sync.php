@@ -140,6 +140,16 @@ header('Content-Type: text/html; charset=utf-8');
 
             // tbl_renewal_logs
             ['tbl_renewal_logs', 'dsc_id', "INT(11) DEFAULT NULL AFTER `id`"],
+            ['tbl_renewal_logs', 'stability_id', "INT(11) DEFAULT NULL AFTER `id`"],
+            ['tbl_renewal_logs', 'license_id', "INT(11) DEFAULT NULL AFTER `id`"],
+            ['tbl_renewal_logs', 'insurance_id', "INT(11) DEFAULT NULL AFTER `id`"],
+
+            // tbl_labour_licenses
+            ['tbl_labour_licenses', 'license_number', "VARCHAR(255) DEFAULT '' AFTER `company_id`"],
+            ['tbl_labour_licenses', 'license_date', "DATE NULL AFTER `license_number`"],
+            ['tbl_labour_licenses', 'remarks', "TEXT NULL AFTER `license_type`"],
+            ['tbl_labour_licenses', 'attachment', "VARCHAR(255) DEFAULT '' AFTER `remarks`"],
+            ['tbl_labour_licenses', 'attachment_history', "TEXT NULL AFTER `attachment`"],
 
             // tbl_stability
             ['tbl_stability', 'created_by', "varchar(255) DEFAULT NULL"],
@@ -148,6 +158,9 @@ header('Content-Type: text/html; charset=utf-8');
 
             // tbl_users
             ['tbl_users', 'branch', "VARCHAR(255) DEFAULT 'All' AFTER `dept`"],
+            ['tbl_users', 'profile_pic', "VARCHAR(255) DEFAULT NULL"],
+            ['tbl_admin', 'profile_pic', "VARCHAR(255) DEFAULT NULL"],
+            ['tbl_users', 'reporting_to', "INT(11) DEFAULT NULL AFTER `branch`"],
             ['tbl_users', 'file_path', "varchar(255) DEFAULT ''"],
 
             // tbl_vendors_companies
@@ -160,6 +173,51 @@ header('Content-Type: text/html; charset=utf-8');
             ['tbl_vendors_consumers', 'created_by', "varchar(255) DEFAULT NULL"],
             ['tbl_vendors_consumers', 'updated_by', "varchar(255) DEFAULT NULL"],
         ];
+
+        // Ensure all tbl_* tables have created_by, updated_by, created_at, updated_at
+        $audit_tables = [
+            'tbl_admin',
+            'tbl_blogs',
+            'tbl_branches',
+            'tbl_bulk_email_logs',
+            'tbl_company_types',
+            'tbl_contact_inquiries',
+            'tbl_dsc',
+            'tbl_dsc_logs',
+            'tbl_dsc_renewal_history',
+            'tbl_email_queue',
+            'tbl_factory_fee_master',
+            'tbl_factory_quotations',
+            'tbl_factory_renewal_history',
+            'tbl_factory_renewals',
+            'tbl_firm_types',
+            'tbl_insurance',
+            'tbl_insurance_companies',
+            'tbl_insurance_renewal_history',
+            'tbl_labour_inspections',
+            'tbl_labour_license_renewal_history',
+            'tbl_labour_licenses',
+            'tbl_medical_covers',
+            'tbl_newsletter',
+            'tbl_plans',
+            'tbl_renewal_logs',
+            'tbl_roles',
+            'tbl_segments',
+            'tbl_settings',
+            'tbl_stability',
+            'tbl_stability_renewal_history',
+            'tbl_subproducts',
+            'tbl_users',
+            'tbl_vendors_companies',
+            'tbl_vendors_consumers',
+            'tbl_work_logs',
+        ];
+        foreach ($audit_tables as $audit_tbl) {
+            $column_migrations[] = [$audit_tbl, 'created_by', "INT(11) DEFAULT NULL"];
+            $column_migrations[] = [$audit_tbl, 'updated_by', "INT(11) DEFAULT NULL"];
+            $column_migrations[] = [$audit_tbl, 'created_at', "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"];
+            $column_migrations[] = [$audit_tbl, 'updated_at', "TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP"];
+        }
 
         foreach ($column_migrations as [$tbl, $col, $def]) {
             syncColumnIfMissing($ai_db, $ai_conn, $tbl, $col, $def);
@@ -207,6 +265,55 @@ header('Content-Type: text/html; charset=utf-8');
             echo "<div class='success'><strong>Success:</strong> Table <code>tbl_stability_renewal_history</code> verified/created successfully!</div>";
         } else {
             echo "<div class='error'><strong>Error:</strong> Failed to create table <code>tbl_stability_renewal_history</code>: " . mysqli_error($ai_conn) . "</div>";
+        }
+
+        $ins_history_res = $ai_db->aiQuery("CREATE TABLE IF NOT EXISTS `tbl_insurance_renewal_history` (
+    `id` int(11) NOT NULL AUTO_INCREMENT,
+    `insurance_id` int(11) NOT NULL,
+    `old_expiry_date` date DEFAULT NULL,
+    `new_expiry_date` date NOT NULL,
+    `remarks` text DEFAULT NULL,
+    `renewed_by` varchar(255) DEFAULT '',
+    `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+    PRIMARY KEY (`id`),
+    KEY `idx_insurance_id` (`insurance_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;");
+        if ($ins_history_res !== false) {
+            echo "<div class='success'><strong>Success:</strong> Table <code>tbl_insurance_renewal_history</code> verified/created successfully!</div>";
+        } else {
+            echo "<div class='error'><strong>Error:</strong> Failed to create table <code>tbl_insurance_renewal_history</code>: " . mysqli_error($ai_conn) . "</div>";
+        }
+
+        $lic_history_res = $ai_db->aiQuery("CREATE TABLE IF NOT EXISTS `tbl_labour_license_renewal_history` (
+    `id` int(11) NOT NULL AUTO_INCREMENT,
+    `license_id` int(11) NOT NULL,
+    `old_expiry_date` date DEFAULT NULL,
+    `new_expiry_date` date NOT NULL,
+    `remarks` text DEFAULT NULL,
+    `renewed_by` varchar(255) DEFAULT '',
+    `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+    PRIMARY KEY (`id`),
+    KEY `idx_license_id` (`license_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;");
+
+        $audit_logs_res = $ai_db->aiQuery("CREATE TABLE IF NOT EXISTS `tbl_audit_logs` (
+    `id` int(11) NOT NULL AUTO_INCREMENT,
+    `module` varchar(100) NOT NULL,
+    `table_name` varchar(100) NOT NULL,
+    `record_id` int(11) NOT NULL,
+    `action` varchar(50) NOT NULL DEFAULT 'update',
+    `changes` longtext DEFAULT NULL,
+    `updated_by` int(11) DEFAULT NULL,
+    `updated_by_name` varchar(255) DEFAULT '',
+    `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+    PRIMARY KEY (`id`),
+    KEY `idx_module_record` (`module`, `record_id`),
+    KEY `idx_updated_by` (`updated_by`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;");
+        if ($lic_history_res !== false) {
+            echo "<div class='success'><strong>Success:</strong> Table <code>tbl_labour_license_renewal_history</code> verified/created successfully!</div>";
+        } else {
+            echo "<div class='error'><strong>Error:</strong> Failed to create table <code>tbl_labour_license_renewal_history</code>: " . mysqli_error($ai_conn) . "</div>";
         }
 
         if ($create_res !== false) {

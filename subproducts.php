@@ -27,11 +27,12 @@ if (isset($_POST['btn_submit'])) {
     $name = addslashes($_POST['name']);
     $status = $_POST['status'] ?? 'active';
 
+    $current_logged_user_id = $_SESSION['id'] ?? '';
     if ($mode === "add") {
-        $sql = "INSERT INTO $table SET name='$name', status='$status'";
+        $sql = "INSERT INTO $table SET name='$name', status='$status', created_by='$current_logged_user_id'";
         $msg = 1;
     } else {
-        $sql = "UPDATE $table SET name='$name', status='$status' WHERE id='$id'";
+        $sql = "UPDATE $table SET name='$name', status='$status', updated_by='$current_logged_user_id' WHERE id='$id'";
         $msg = 2;
     }
 
@@ -221,8 +222,11 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                         </table>
                     </div>
                 </div>
+                <div class="card-footer bg-white border-top-0 p-3">
+                    <div class="d-flex flex-column flex-md-row align-items-center justify-content-between gap-3">
+                        <div class="text-muted small order-2 order-md-1"><?php echo listShowingText($offset, $limit, $total_records); ?></div>
+                        <div class="order-1 order-md-2">
                 <?php if ($total_pages > 1): ?>
-                    <div class="card-footer bg-white border-top-0 p-3">
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
@@ -241,8 +245,10 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                                 </li>
                             </ul>
                         </nav>
-                    </div>
                 <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
             </div>
 
         <?php elseif ($mode == 'add' || $mode == 'edit'): ?>

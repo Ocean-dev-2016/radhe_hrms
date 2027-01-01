@@ -293,9 +293,9 @@ include 'includes/sidebar.php';
                 </div>
 
                 <!-- Pagination -->
-                <?php if ($total_pages > 1): ?>
-                    <div class="p-3 border-top d-flex align-items-center justify-content-between">
-                        <small class="text-muted">Showing page <?php echo $page; ?> of <?php echo $total_pages; ?></small>
+                <div class="p-3 border-top d-flex flex-column flex-md-row align-items-center justify-content-between gap-3">
+                    <small class="text-muted"><?php echo listShowingText($offset, $limit, $total_records); ?></small>
+                    <?php if ($total_pages > 1): ?>
                         <ul class="pagination pagination-sm mb-0">
                             <?php for ($p = 1; $p <= $total_pages; $p++): ?>
                                 <li class="page-item <?php echo ($p == $page) ? 'active' : ''; ?>">
@@ -303,8 +303,8 @@ include 'includes/sidebar.php';
                                 </li>
                             <?php endfor; ?>
                         </ul>
-                    </div>
-                <?php endif; ?>
+                    <?php endif; ?>
+                </div>
             </div>
         </div>
 

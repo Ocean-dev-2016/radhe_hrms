@@ -26,7 +26,68 @@ if ($mode == 'delete' && !$ai_core->aiCheckPermission('users', 'delete')) {
 $page_nm = "Users Management";
 $table = "tbl_users";
 $redirection_url = "users.php";
+
+function getUsersScopeWhere()
+{
+    if (dataScopeIsAdmin()) {
+        return '';
+    }
+    if (dataScopeUserType() === 'employee') {
+        $user_id = dataScopeUserId();
+        return $user_id > 0 ? " AND id = '$user_id'" : ' AND 1=0';
+    }
+    if (dataScopeUserType() === 'branch') {
+        if (dataScopeBranchIsAll()) {
+            return '';
+        }
+        $branch = dataScopeBranchName();
+        if ($branch === '') {
+            return ' AND 1=0';
+        }
+        $branch_esc = addslashes($branch);
+        return " AND LOWER(TRIM(branch)) = LOWER(TRIM('$branch_esc'))";
+    }
+    return ' AND 1=0';
+}
 $imageUrl = "assets/img/users/";
+
+if (isset($_POST['ajax_check_branch'])) {
+    header('Content-Type: application/json');
+    $branch = addslashes($_POST['branch'] ?? '');
+    $edit_id = intval($_POST['id'] ?? 0);
+    $where = " WHERE user_type='branch' AND branch='$branch'";
+    if ($edit_id > 0) {
+        $where .= " AND id != '$edit_id'";
+    }
+    $exists = $ai_db->aiGetQueryObj("SELECT id FROM $table $where LIMIT 1");
+    echo json_encode(['exists' => !empty($exists)]);
+    exit;
+}
+
+if (isset($_POST['ajax_get_reporting_users'])) {
+    header('Content-Type: application/json');
+    $branch = addslashes($_POST['branch'] ?? '');
+    $edit_id = intval($_POST['id'] ?? 0);
+    $users_list = [];
+    $default_id = '';
+    if (!empty($branch)) {
+        $where = " WHERE branch='$branch' AND user_type='branch' AND status='active'";
+        if ($edit_id > 0) {
+            $where .= " AND id != '$edit_id'";
+        }
+        $rows = $ai_db->aiGetQueryObj("SELECT id, name, user_type FROM $table $where ORDER BY name ASC");
+        if (!empty($rows)) {
+            foreach ($rows as $r) {
+                $users_list[] = ['id' => $r->id, 'name' => $r->name];
+                if ($r->user_type === 'branch' && $default_id === '') {
+                    $default_id = $r->id;
+                }
+            }
+        }
+    }
+    echo json_encode(['users' => $users_list, 'default_id' => $default_id]);
+    exit;
+}
 
 if (!is_dir($imageUrl)) {
     mkdir($imageUrl, 0777, true);
@@ -38,6 +99,7 @@ if (isset($_POST['ajax_fetch'])) {
     $search = $_POST['search'] ?? '';
     $type_filter = $_POST['type_filter'] ?? '';
     $status_filter = $_POST['status_filter'] ?? '';
+    $branch_filter = trim($_POST['branch_filter'] ?? '');
     $sort_by = $_POST['sort_by'] ?? 'id';
     $order = $_POST['order'] ?? 'DESC';
     $page = isset($_POST['page']) ? intval($_POST['page']) : 1;
@@ -53,6 +115,11 @@ if (isset($_POST['ajax_fetch'])) {
     if (!empty($status_filter)) {
         $where .= " AND status = '$status_filter'";
     }
+    if (($_SESSION['user_type'] ?? '') === 'admin' && !empty($branch_filter)) {
+        $bf_safe = mysqli_real_escape_string($ai_conn, $branch_filter);
+        $where .= " AND branch = '$bf_safe'";
+    }
+    $where .= getUsersScopeWhere();
 
     $total_res = $ai_db->aiGetQueryObj("SELECT COUNT(*) as total FROM $table $where");
     $total_records = $total_res[0]->total;
@@ -154,6 +221,10 @@ if (isset($_POST['ajax_fetch'])) {
                                 <a class="dropdown-item py-2" href="users.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                         class="ti ti-edit me-2 text-info fs-18"></i> Edit</a>
                             <?php endif; ?>
+                            <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Users', $row->id)): ?>
+                                <a class="dropdown-item py-2" href="javascript:void(0);" onclick="openAuditHistoryModal('Users', <?php echo intval($row->id); ?>)"><i
+                                        class="ti ti-history me-2 text-primary fs-18"></i> Updated History</a>
+                            <?php endif; ?>
                             <?php if ($ai_core->aiCheckPermission('users', 'delete')): ?>
                                 <div class="dropdown-divider"></div>
                                 <a class="dropdown-item py-2 text-danger" href="users.php?mode=delete&id=<?php echo $row->id; ?>"
@@ -239,6 +310,9 @@ $data = null;
 
 // --- HANDLE POST ACTIONS ---
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getUsersScopeWhere(), $redirection_url, "You do not have permission to update this user.");
+    }
     $user_type = $_POST['user_type'];
     $name = addslashes($_POST['name']);
     $username = addslashes($_POST['username'] ?? '');
@@ -249,6 +323,8 @@ if (isset($_POST['btn_submit'])) {
     $role = addslashes($_POST['role'] ?? '');
     $dept = addslashes($_POST['dept'] ?? '');
     $branch = addslashes($_POST['branch'] ?? 'All');
+    $reporting_to = !empty($_POST['reporting_to']) ? intval($_POST['reporting_to']) : null;
+    $reporting_to_sql = $reporting_to !== null ? "'$reporting_to'" : "NULL";
     $join_date = $_POST['join_date'] ?? null;
     $status = $_POST['status'] ?? 'active';
 
@@ -264,12 +340,26 @@ if (isset($_POST['btn_submit'])) {
         exit;
     }
 
+    if ($user_type === 'branch') {
+        $branch_dup_where = " WHERE user_type='branch' AND branch='$branch'";
+        if ($mode === "edit") {
+            $branch_dup_where .= " AND id != '$id'";
+        }
+        $check_branch_dup = $ai_db->aiGetQueryObj("SELECT id FROM $table $branch_dup_where");
+        if (!empty($check_branch_dup)) {
+            $_SESSION['error'] = "A Branch user already exists for this branch!";
+            $ai_core->aiGoPage($redirection_url . "?mode=$mode&id=$id");
+            exit;
+        }
+    }
+
     $image = $_POST['old_image'] ?? '';
 
     if ($mode === "add") {
         $maxOrder = $ai_db->aiGetQueryObj("SELECT MAX(sort_order) as max_o FROM $table");
         $sort_order = intval($maxOrder[0]->max_o ?? 0) + 1;
 
+        $current_logged_user_id = $_SESSION['id'] ?? '';
         $pass_str = !empty($password) ? md5($password) : '';
         $cp_pass_str = addslashes($password);
 
@@ -286,11 +376,15 @@ if (isset($_POST['btn_submit'])) {
                 role='$role', 
                 dept='$dept', 
                 branch='$branch', 
+                reporting_to=$reporting_to_sql, 
                 join_date='$join_date', 
                 sort_order='$sort_order', 
-                status='$status'";
+                status='$status', 
+                created_by='$current_logged_user_id'";
         $msg = 1;
     } else {
+        $old_audit_row = aiFetchAuditRow($ai_db, $table, $id);
+        $current_logged_user_id = $_SESSION['id'] ?? '';
         $pass_sql = "";
         if (!empty($password)) {
             $pass_str = md5($password);
@@ -310,18 +404,29 @@ if (isset($_POST['btn_submit'])) {
                 role='$role', 
                 dept='$dept', 
                 branch='$branch', 
+                reporting_to=$reporting_to_sql, 
                 join_date='$join_date', 
-                status='$status' 
+                status='$status', 
+                updated_by='$current_logged_user_id' 
                 WHERE id='$id'";
         $msg = 2;
     }
 
     $ai_db->aiQuery($sql);
+    if ($mode !== "add") {
+        aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Users', $old_audit_row, 'update');
+    }
     $ai_core->aiGoPage($redirection_url . "?msg=$msg");
 }
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$id' " . getUsersScopeWhere() . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this user.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $result = $ai_db->aiGetQueryObj("SELECT logo FROM $table WHERE id='$id' LIMIT 1");
     if (!empty($result[0]->logo)) {
         @unlink($imageUrl . $result[0]->logo);
@@ -332,8 +437,13 @@ if ($mode === "delete" && $id) {
 
 // --- FETCH DATA FOR EDIT/VIEW ---
 if (($mode === "edit" || $mode === "view") && $id && !isset($_POST['btn_submit'])) {
-    $result = $ai_db->aiGetQueryObj("SELECT * FROM $table WHERE id='$id' LIMIT 1");
+    $result = $ai_db->aiGetQueryObj("SELECT * FROM $table WHERE id='$id' " . getUsersScopeWhere() . " LIMIT 1");
     $data = $result[0] ?? null;
+    if (!$data) {
+        $_SESSION['error'] = "You do not have permission to access this user.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
 }
 
 include 'includes/header.php';
@@ -396,6 +506,18 @@ include 'includes/sidebar.php';
                                     <option value="inactive">Inactive</option>
                                 </select>
                             </div>
+                            <?php if (($_SESSION['user_type'] ?? '') === 'admin'):
+                                $filter_branches = $ai_db->aiGetQueryObj("SELECT name FROM tbl_branches WHERE status='active' ORDER BY sort_order ASC, name ASC");
+                            ?>
+                            <div class="col-md-2">
+                                <select name="branch_filter" id="branchFilter" class="form-select" data-placeholder="Select a Branch" onchange="loadData(1)">
+                                    <option value="">All Branches</option>
+                                    <?php if (!empty($filter_branches)): foreach ($filter_branches as $fb): ?>
+                                        <option value="<?= htmlspecialchars($fb->name) ?>"><?= htmlspecialchars($fb->name) ?></option>
+                                    <?php endforeach; endif; ?>
+                                </select>
+                            </div>
+                            <?php endif; ?>
                             <div class="col-md-2">
                                 <select name="sort_by" id="sortBy" class="form-select" onchange="loadData(1)">
                                     <option value="id">Sort by: Latest</option>
@@ -484,6 +606,23 @@ include 'includes/sidebar.php';
                             </select>
                         </div>
 
+                        <div class="col-md-3 employee-field" style="display: none;">
+                            <label class="form-label">Branch <span class="text-danger">*</span></label>
+                            <select name="branch" id="branch_select" class="form-select" onchange="checkBranchUser(); loadReportingUsers();">
+                                <option value="">Select Branch</option>
+                                <?php
+                                $branches = $ai_db->aiGetQueryObj("SELECT name FROM tbl_branches WHERE status='active' ORDER BY sort_order ASC, name ASC");
+                                if (!empty($branches)) {
+                                    foreach ($branches as $b) {
+                                        $selected = ($data && ($data->branch ?? '') == $b->name) ? 'selected' : '';
+                                        echo "<option value=\"" . htmlspecialchars($b->name) . "\" $selected>" . htmlspecialchars($b->name) . "</option>";
+                                    }
+                                }
+                                ?>
+                            </select>
+                            <small id="branch_error" class="text-danger d-none mt-1"></small>
+                        </div>
+
                         <div class="col-md-3">
                             <label class="form-label" id="label_name">Name <span class="text-danger">*</span></label>
                             <input type="text" name="name" class="form-control" required
@@ -529,8 +668,30 @@ include 'includes/sidebar.php';
                             </div>
                         </div>
 
+                        <div class="col-md-3" id="reporting_to_wrapper" style="display: none;">
+                            <label class="form-label">Report To <span class="text-danger">*</span></label>
+                            <select name="reporting_to" id="reporting_to" class="form-select" data-selected="<?php echo $data->reporting_to ?? ''; ?>">
+                                <option value="">Select Report To</option>
+                                <?php
+                                if (!empty($data->branch)) {
+                                    $rep_where = " WHERE branch='" . addslashes($data->branch) . "' AND user_type='branch' AND status='active'";
+                                    if ($id > 0) {
+                                        $rep_where .= " AND id != '$id'";
+                                    }
+                                    $rep_users = $ai_db->aiGetQueryObj("SELECT id, name FROM $table $rep_where ORDER BY name ASC");
+                                    if (!empty($rep_users)) {
+                                        foreach ($rep_users as $ru) {
+                                            $sel = ($data && ($data->reporting_to ?? '') == $ru->id) ? 'selected' : '';
+                                            echo "<option value=\"{$ru->id}\" $sel>" . htmlspecialchars($ru->name) . "</option>";
+                                        }
+                                    }
+                                }
+                                ?>
+                            </select>
+                        </div>
+
                         <div class="col-md-3 employee-field" style="display: none;">
-                            <label class="form-label">Role</label>
+                            <label class="form-label">Role <span class="text-danger">*</span></label>
                             <select name="role" class="form-select">
                                 <option value="">Select Role</option>
                                 <?php
@@ -541,25 +702,11 @@ include 'includes/sidebar.php';
                                 }
                                 ?>
                             </select>
+                            <small id="branch_error" class="text-danger d-none mt-1"></small>
                         </div>
 
 
 
-                        <div class="col-md-3 employee-field" style="display: none;">
-                            <label class="form-label">Branch</label>
-                            <select name="branch" class="form-select">
-                                <option value="All" <?php echo ($data && ($data->branch ?? '') == 'All') ? 'selected' : ''; ?>>All Branches</option>
-                                <?php
-                                $branches = $ai_db->aiGetQueryObj("SELECT name FROM tbl_branches WHERE status='active' ORDER BY sort_order ASC, name ASC");
-                                if (!empty($branches)) {
-                                    foreach ($branches as $b) {
-                                        $selected = ($data && ($data->branch ?? '') == $b->name) ? 'selected' : '';
-                                        echo "<option value=\"" . htmlspecialchars($b->name) . "\" $selected>" . htmlspecialchars($b->name) . "</option>";
-                                    }
-                                }
-                                ?>
-                            </select>
-                        </div>
 
                         <div class="col-md-3 employee-field" style="display: none;">
                             <label class="form-label">Department</label>
@@ -580,6 +727,7 @@ include 'includes/sidebar.php';
                                     Active</option>
                                 <option value="inactive" <?php echo ($data && $data->status == 'inactive') ? 'selected' : ''; ?>>Inactive</option>
                             </select>
+                            <small id="branch_error" class="text-danger d-none mt-1"></small>
                         </div>
 
 
@@ -731,6 +879,8 @@ include 'includes/sidebar.php';
 
             // Add required attributes
             document.getElementsByName('username')[0].required = true;
+            document.getElementsByName('role')[0].required = true;
+            document.getElementById('branch_select').required = true;
             if (document.getElementsByName('mode')[0].value === 'add') {
                 document.getElementById('userPassword').required = true;
             }
@@ -740,6 +890,8 @@ include 'includes/sidebar.php';
 
             // Remove required attributes
             document.getElementsByName('username')[0].required = false;
+            document.getElementsByName('role')[0].required = false;
+            document.getElementById('branch_select').required = false;
             document.getElementById('userPassword').required = false;
         } else {
             employeeFields.forEach(f => f.style.display = 'none');
@@ -747,8 +899,103 @@ include 'includes/sidebar.php';
 
             // Remove required attributes
             document.getElementsByName('username')[0].required = false;
+            document.getElementsByName('role')[0].required = false;
+            document.getElementById('branch_select').required = false;
             document.getElementById('userPassword').required = false;
         }
+        checkBranchUser();
+        const reportingWrapper = document.getElementById('reporting_to_wrapper');
+        const reportingEl = document.getElementById('reporting_to');
+        if (reportingWrapper) {
+            if (type === 'employee') {
+                reportingWrapper.style.display = 'block';
+                if (reportingEl) reportingEl.required = true;
+                loadReportingUsers();
+            } else {
+                reportingWrapper.style.display = 'none';
+                if (reportingEl) reportingEl.required = false;
+            }
+        }
+    }
+
+    function loadReportingUsers() {
+        const userTypeEl = document.getElementById('user_type');
+        const branchEl = document.getElementById('branch_select');
+        const reportingEl = document.getElementById('reporting_to');
+        if (!userTypeEl || !branchEl || !reportingEl) return;
+
+        if (userTypeEl.value !== 'employee' || !branchEl.value) {
+            reportingEl.innerHTML = '<option value="">Select Report To</option>';
+            return;
+        }
+
+        const selectedVal = reportingEl.getAttribute('data-selected') || reportingEl.value;
+        const idEl = document.querySelector('input[name="id"]');
+        const formData = new FormData();
+        formData.append('ajax_get_reporting_users', '1');
+        formData.append('branch', branchEl.value);
+        formData.append('id', idEl ? idEl.value : '0');
+
+        fetch('users.php', {
+            method: 'POST',
+            body: formData
+        })
+        .then(r => r.json())
+        .then(data => {
+            const effectiveSelected = selectedVal || data.default_id || '';
+            let html = '<option value="">Select Report To</option>';
+            if (data.users && data.users.length > 0) {
+                data.users.forEach(u => {
+                    const sel = (String(u.id) === String(effectiveSelected)) ? 'selected' : '';
+                    html += `<option value="${u.id}" ${sel}>${u.name}</option>`;
+                });
+            }
+            reportingEl.innerHTML = html;
+            reportingEl.removeAttribute('data-selected');
+            if (window.jQuery && $(reportingEl).hasClass('select2-hidden-accessible')) {
+                $(reportingEl).trigger('change');
+            }
+        })
+        .catch(() => {});
+    }
+
+    function checkBranchUser() {
+        const userTypeEl = document.getElementById('user_type');
+        const branchEl = document.getElementById('branch_select');
+        const errorEl = document.getElementById('branch_error');
+        const submitBtn = document.querySelector('button[name="btn_submit"]');
+        if (!userTypeEl || !branchEl || !errorEl) return;
+
+        if (userTypeEl.value !== 'branch' || !branchEl.value) {
+            errorEl.textContent = '';
+            errorEl.classList.add('d-none');
+            if (submitBtn) submitBtn.disabled = false;
+            return;
+        }
+
+        const idEl = document.querySelector('input[name="id"]');
+        const formData = new FormData();
+        formData.append('ajax_check_branch', '1');
+        formData.append('branch', branchEl.value);
+        formData.append('id', idEl ? idEl.value : '0');
+
+        fetch('users.php', {
+            method: 'POST',
+            body: formData
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.exists) {
+                errorEl.textContent = 'A Branch user already exists for this branch!';
+                errorEl.classList.remove('d-none');
+                if (submitBtn) submitBtn.disabled = true;
+            } else {
+                errorEl.textContent = '';
+                errorEl.classList.add('d-none');
+                if (submitBtn) submitBtn.disabled = false;
+            }
+        })
+        .catch(() => {});
     }
 
     function loadData(page = 1) {

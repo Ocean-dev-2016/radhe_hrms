@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 include_once 'root/config.php';
 ob_start();
 require_once 'root/ai_core/class.mailer.php';
@@ -179,28 +179,15 @@ $redirection_url = "factory_act_quotation.php";
 // --- ROLE & USER RESTRICTION HELPER ---
 function getFactoryQuotationBranchWhere($table_alias = '')
 {
-    global $ai_db;
-    $user_type = $_SESSION['user_type'] ?? '';
-    if ($user_type === 'admin') {
-        return ""; // Admin can view all records
-    }
-
-    $user_id = intval($_SESSION['id'] ?? 0);
     $user_role = $_SESSION['role'] ?? '';
 
-    // Plan Maker has their own assigned logic
+    // Plan Maker list is already limited to assigned quotations
     if ($user_role === 'Plan Maker') {
         return "";
     }
 
-    $prefix = $table_alias ? "$table_alias." : "";
-
-    // For branch managers or employees: strictly show records created or updated by this user
-    if ($user_id > 0) {
-        return " AND ({$prefix}created_by = '$user_id' OR {$prefix}updated_by = '$user_id')";
-    }
-
-    return " AND 1=0";
+    $column = $table_alias ? "$table_alias.office_branch" : "office_branch";
+    return dataScopeEmployeeOrBranchWhere($table_alias, dataScopeOfficeBranchSql($column));
 }
 
 // Sync mail_status for existing records that already had mail sent/approved/cancelled
@@ -795,6 +782,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'export_excel') {
         $search_esc = addslashes($search);
         $where .= " AND (company_name LIKE '%$search_esc%' OR phone LIKE '%$search_esc%' OR email LIKE '%$search_esc%')";
     }
+    $where .= getFactoryQuotationBranchWhere();
 
     $quotations = $ai_db->aiGetQueryObj("SELECT * FROM $table $where ORDER BY created_at DESC, id DESC");
     if (!is_array($quotations)) {
@@ -1074,8 +1062,11 @@ if (isset($_GET['action']) && $_GET['action'] == 'share_with_plan_maker' && $id)
             
             <div style='background: #f8fafc; padding: 20px; border-radius: 12px; margin: 20px 0;'>
                 <table style='width: 100%; border-collapse: collapse;'>
-                    <tr><td style='padding: 5px 0; color: #64748b; font-size: 13px; width: 100px;'>Company:</td><td style='font-weight: 700; color: #1e293b;'>" . $data->company_name . "</td></tr>
-                    <tr><td style='padding: 5px 0; color: #64748b; font-size: 13px;'>Quotation:</td><td style='font-weight: 600; color: #1e293b;'>" . $data->quotation_no . "</td></tr>
+                    <tr><td style='padding: 5px 0; color: #64748b; font-size: 13px; width: 170px;'>Company Name:</td><td style='font-weight: 700; color: #1e293b;'>" . htmlspecialchars($data->company_name ?? '') . "</td></tr>
+                    <tr><td style='padding: 5px 0; color: #64748b; font-size: 13px;'>Company Address:</td><td style='font-weight: 600; color: #1e293b;'>" . htmlspecialchars($data->address ?? '') . "</td></tr>
+                    <tr><td style='padding: 5px 0; color: #64748b; font-size: 13px;'>Contact Person Name:</td><td style='font-weight: 600; color: #1e293b;'>" . htmlspecialchars($data->owner_name ?? '') . "</td></tr>
+                    <tr><td style='padding: 5px 0; color: #64748b; font-size: 13px;'>Contact No.:</td><td style='font-weight: 600; color: #1e293b;'>" . htmlspecialchars($data->phone ?? '') . "</td></tr>
+                    <tr><td style='padding: 5px 0; color: #64748b; font-size: 13px;'>Quotation:</td><td style='font-weight: 600; color: #1e293b;'>" . htmlspecialchars($data->quotation_no ?? '') . "</td></tr>
                 </table>
             </div>
 
@@ -1281,6 +1272,9 @@ if (isset($_REQUEST['action']) && $_REQUEST['action'] == 'ajax_final_approve' &&
 
 // --- HANDLE POST ACTIONS ---
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getFactoryQuotationBranchWhere(), $redirection_url, "You do not have permission to update this quotation.");
+    }
     $company_name = addslashes($_POST['company_name']);
     $owner_name = addslashes($_POST['owner_name']);
     $owner_address = addslashes($_POST['owner_address']);
@@ -1310,6 +1304,7 @@ if (isset($_POST['btn_submit'])) {
             $data->total_amount = $_POST['total_amount'] ?? 0;
     } else {
         $current_logged_user_id = $_SESSION['id'] ?? '';
+        $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
         if ($mode === "add") {
             // Generate Unique Quotation Number
             $last_id_res = $ai_db->aiGetQueryObj("SELECT MAX(id) as max_id FROM $table");
@@ -1324,6 +1319,9 @@ if (isset($_POST['btn_submit'])) {
         }
 
         $ai_db->aiQuery($sql);
+        if ($mode !== "add") {
+            aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Factory ACT Quotation', $old_audit_row, 'update');
+        }
         $ai_core->aiGoPage($redirection_url . "?msg=$msg");
         exit;
     }
@@ -1410,6 +1408,12 @@ if (isset($_POST['btn_final_approve'])) {
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$id' " . getFactoryQuotationBranchWhere() . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this quotation.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $ai_db->aiQuery("DELETE FROM $table WHERE id='$id'");
     $ai_core->aiGoPage($redirection_url . "?msg=3");
 }
@@ -1459,6 +1463,11 @@ if ($mode === 'list') {
     $search = $_GET['search'] ?? '';
     if (!empty($search)) {
         $where .= " AND (company_name LIKE '%$search%' OR phone LIKE '%$search%' OR email LIKE '%$search%')";
+    }
+    $branch_filter = trim($_GET['branch_filter'] ?? '');
+    if (($_SESSION['user_type'] ?? '') === 'admin' && !empty($branch_filter)) {
+        $bf_safe = mysqli_real_escape_string($ai_conn, $branch_filter);
+        $where .= " AND office_branch = '$bf_safe'";
     }
 
     $where .= getFactoryQuotationBranchWhere();
@@ -1542,11 +1551,23 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                     <div class="card-body p-3">
                         <form action="factory_act_quotation.php" method="GET" class="row g-3">
                             <input type="hidden" name="mode" value="list">
-                            <div class="col-md-10">
+                            <div class="<?= (($_SESSION['user_type'] ?? '') === 'admin') ? 'col-md-7' : 'col-md-10' ?>">
                                 <input type="text" name="search" class="form-control"
                                     value="<?php echo $_GET['search'] ?? ''; ?>"
                                     placeholder="Search by Company, Phone, or Email...">
                             </div>
+                            <?php if (($_SESSION['user_type'] ?? '') === 'admin'):
+                                $filter_branches = $ai_db->aiGetQueryObj("SELECT name FROM tbl_branches WHERE status='active' ORDER BY sort_order ASC, name ASC");
+                            ?>
+                            <div class="col-md-3">
+                                <select name="branch_filter" class="form-select" data-placeholder="Select a Branch" onchange="this.form.submit()">
+                                    <option value="">All Branches</option>
+                                    <?php if (!empty($filter_branches)): foreach ($filter_branches as $fb): ?>
+                                        <option value="<?= htmlspecialchars($fb->name) ?>" <?= ($branch_filter === $fb->name) ? 'selected' : '' ?>><?= htmlspecialchars($fb->name) ?></option>
+                                    <?php endforeach; endif; ?>
+                                </select>
+                            </div>
+                            <?php endif; ?>
                             <div class="col-md-2">
                                 <button type="submit" class="btn btn-primary w-100 shadow-sm">
                                     Filter
@@ -1819,6 +1840,11 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                                                                 href="factory_act_quotation.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                     class="ti ti-edit me-2"></i> Edit</a>
                                                         <?php endif; ?>
+                                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Factory ACT Quotation', $row->id)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                            onclick="openAuditHistoryModal('Factory ACT Quotation', <?php echo intval($row->id); ?>)"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                                                        <?php endif; ?>
                                                         <?php if ($ai_core->aiCheckPermission('factory_quotation', 'delete')): ?>
                                                             <a class="dropdown-item py-2 text-danger"
                                                                 href="factory_act_quotation.php?mode=delete&id=<?php echo $row->id; ?>"
@@ -1835,8 +1861,11 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                         </table>
                     </div>
                 </div>
+                <div class="card-footer bg-white border-top-0 p-3">
+                    <div class="d-flex flex-column flex-md-row align-items-center justify-content-between gap-3">
+                        <div class="text-muted small order-2 order-md-1"><?php echo listShowingText($offset, $limit, $total_records); ?></div>
+                        <div class="order-1 order-md-2">
                 <?php if ($total_pages > 1): ?>
-                    <div class="card-footer bg-white border-top-0 p-3">
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item <?php echo $page <= 1 ? 'disabled' : ''; ?>">
@@ -1882,8 +1911,10 @@ if (($mode === "edit") && $id && !isset($_POST['btn_submit'])) {
                                 </li>
                             </ul>
                         </nav>
-                    </div>
                 <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- MODALS FOR WORKFLOW -->

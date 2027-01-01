@@ -29,37 +29,10 @@ $redirection_url = "dsc.php";
 
 // --- ROLE & USER RESTRICTION HELPER ---
 function getDscBranchWhere($table_alias = '') {
-    global $ai_db;
-    $user_type = $_SESSION['user_type'] ?? '';
-    if ($user_type === 'admin') {
-        return ""; // Admin can view all records
-    }
-
-    $user_branch = trim($_SESSION['branch'] ?? '');
     $prefix = $table_alias ? "$table_alias." : "";
-
-    // Strictly filter purely based on company's office_branch matching entity_name (or company_code)
-    if (!empty($user_branch) && strtolower($user_branch) !== 'all') {
-        $user_branch_esc = addslashes($user_branch);
-        $branch_obj = $ai_db->aiGetQueryObj("SELECT id, name FROM tbl_branches WHERE LOWER(name)=LOWER('$user_branch_esc') LIMIT 1");
-        $branch_id = !empty($branch_obj) ? $branch_obj[0]->id : 0;
-
-        $branch_conditions = ["LOWER(TRIM(office_branch)) = LOWER(TRIM('$user_branch_esc'))"];
-        if ($branch_id > 0) {
-            $branch_conditions[] = "office_branch = '$branch_id'";
-        }
-
-        $branch_subquery_names = "SELECT company_name FROM tbl_vendors_companies WHERE (" . implode(" OR ", $branch_conditions) . ") AND company_name != '' AND company_name IS NOT NULL";
-        $branch_subquery_codes = "SELECT company_code FROM tbl_vendors_companies WHERE (" . implode(" OR ", $branch_conditions) . ") AND company_code != '' AND company_code IS NOT NULL";
-
-        $conditions = [];
-        $conditions[] = "{$prefix}entity_name IN ($branch_subquery_names)";
-        $conditions[] = "({$prefix}company_code != '' AND {$prefix}company_code IS NOT NULL AND {$prefix}company_code IN ($branch_subquery_codes))";
-
-        return " AND (" . implode(" OR ", $conditions) . ")";
-    }
-
-    return " AND 1=0";
+    $branch_sql = dataScopeOfficeBranchSql('office_branch');
+    $branch_filter = "({$prefix}entity_name IN (SELECT company_name FROM tbl_vendors_companies WHERE $branch_sql AND company_name != '' AND company_name IS NOT NULL) OR ({$prefix}company_code != '' AND {$prefix}company_code IS NOT NULL AND {$prefix}company_code IN (SELECT company_code FROM tbl_vendors_companies WHERE $branch_sql AND company_code != '' AND company_code IS NOT NULL)))";
+    return dataScopeEmployeeOrBranchWhere($table_alias, $branch_filter);
 }
 
 function isDscRenewable($expiry_date) {
@@ -161,6 +134,9 @@ if (isset($_POST['ajax_fetch'])) {
                             <?php if ($ai_core->aiCheckPermission('dsc', 'edit')): ?>
                             <a class="dropdown-item py-2" href="dsc.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                     class="ti ti-edit me-2 text-info"></i> Edit</a>
+                            <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'DSC', $row->id)): ?>
+                            <a class="dropdown-item py-2" href="javascript:void(0);" onclick="openAuditHistoryModal('DSC', <?php echo intval($row->id); ?>)"><i class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                            <?php endif; ?>
                             <?php if (isDscRenewable($row->dsc_date)): ?>
                             <a class="dropdown-item py-2" href="javascript:void(0)"
                                 onclick="openRenewModal(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->entity_name), ENT_QUOTES); ?>', '<?php echo $row->dsc_date; ?>')"><i
@@ -202,7 +178,7 @@ if (isset($_POST['ajax_fetch'])) {
             </ul>
         </nav>
     <?php endif;
-    $pagination_html = ob_get_clean();
+    $pagination_html = listPagerBar($offset, $limit, $total_records, ob_get_clean());
 
     echo json_encode(['status' => 'success', 'table' => $table_html, 'pagination' => $pagination_html]);
     exit;
@@ -314,6 +290,9 @@ if (isset($_POST['ajax_renew_history'])) {
 
 // --- HANDLE POST ACTIONS ---
 if (isset($_POST['btn_submit'])) {
+    if ($mode === 'edit' && $id) {
+        dataScopeRequireRow($table, $id, getDscBranchWhere(), $redirection_url, "You do not have permission to update this DSC record.");
+    }
     $entity_name = addslashes($_POST['entity_name']);
     $email = addslashes($_POST['email']);
     $phone = addslashes($_POST['phone']);
@@ -331,6 +310,8 @@ if (isset($_POST['btn_submit'])) {
         exit;
     }
 
+    dataScopeRequireCompany($redirection_url . "?mode=$mode&id=$id", "You can only use companies from your branch.", 0, $_POST['entity_name'] ?? '', $_POST['company_code'] ?? '');
+
     // Duplication Check
     $dup_where = " WHERE entity_name='$entity_name' AND certification_name='$certification_name'";
     if ($mode === "edit") {
@@ -347,18 +328,23 @@ if (isset($_POST['btn_submit'])) {
     }
 
     $admin_name = $_SESSION['username'] ?? 'Admin';
+    $current_logged_user_id = $_SESSION['id'] ?? '';
 
+    $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
     if ($mode === "add") {
-        $sql = "INSERT INTO $table SET entity_name='$entity_name', email='$email', phone='$phone', certification_name='$certification_name', dsc_date='$dsc_date', dsc_type='$dsc_type', status='$status', remarks='$remarks'";
+        $sql = "INSERT INTO $table SET entity_name='$entity_name', email='$email', phone='$phone', certification_name='$certification_name', dsc_date='$dsc_date', dsc_type='$dsc_type', status='$status', remarks='$remarks', created_by='$current_logged_user_id'";
         $msg = 1;
         $action = "create";
     } else {
-        $sql = "UPDATE $table SET entity_name='$entity_name', email='$email', phone='$phone', certification_name='$certification_name', dsc_date='$dsc_date', dsc_type='$dsc_type', status='$status', remarks='$remarks' WHERE id='$id'";
+        $sql = "UPDATE $table SET entity_name='$entity_name', email='$email', phone='$phone', certification_name='$certification_name', dsc_date='$dsc_date', dsc_type='$dsc_type', status='$status', remarks='$remarks', updated_by='$current_logged_user_id' WHERE id='$id'";
         $msg = 2;
         $action = "update";
     }
 
     if ($ai_db->aiQuery($sql)) {
+        if ($mode !== "add") {
+            aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'DSC', $old_audit_row, 'update');
+        }
         // Log the action
         $log_sql = "INSERT INTO tbl_dsc_logs SET action='$action', performed_by='$admin_name', certification_name='$certification_name', expiry_date='$dsc_date', status='$dsc_type'";
         $ai_db->aiQuery($log_sql);
@@ -458,10 +444,11 @@ if (isset($_POST['btn_import'])) {
                     $dsc_type = 'In';
                 }
 
+                $current_logged_user_id = $_SESSION['id'] ?? '';
                 $sql = "INSERT INTO $table SET 
                         entity_name='$entity_name', email='$email', phone='$phone', 
                         certification_name='$certification_name', dsc_date='$dsc_date', 
-                        dsc_type='$dsc_type', status='In Progress', remarks='$remarks'";
+                        dsc_type='$dsc_type', status='In Progress', remarks='$remarks', created_by='$current_logged_user_id'";
 
                 if ($ai_db->aiQuery($sql)) {
                     $count++;
@@ -560,6 +547,12 @@ if (isset($_GET['action']) && $_GET['action'] == 'download_sample') {
 
 // --- HANDLE DELETE ---
 if ($mode === "delete" && $id) {
+    $scope_ok = $ai_db->aiGetQueryObj("SELECT id FROM $table WHERE id='$id' " . getDscBranchWhere() . " LIMIT 1");
+    if (empty($scope_ok)) {
+        $_SESSION['error'] = "You do not have permission to delete this DSC record.";
+        $ai_core->aiGoPage($redirection_url);
+        exit;
+    }
     $ai_db->aiQuery("DELETE FROM $table WHERE id='$id'");
     $ai_core->aiGoPage($redirection_url . "?msg=3");
 }
@@ -593,19 +586,7 @@ if (isset($_SESSION['old_post'])) {
 
 // Fetch Active Companies for Dynamic Select2 (Filtered by Branch for non-admin)
 if ($mode === 'add' || $mode === 'edit') {
-    $comp_where = " WHERE c.status='active'";
-    $u_branch = trim($_SESSION['branch'] ?? '');
-    if (isset($_SESSION['user_type']) && $_SESSION['user_type'] !== 'admin' && !empty($u_branch) && strtolower($u_branch) !== 'all') {
-        $u_branch_esc = addslashes($u_branch);
-        $b_obj = $ai_db->aiGetQueryObj("SELECT id FROM tbl_branches WHERE LOWER(name)=LOWER('$u_branch_esc') LIMIT 1");
-        $b_id = !empty($b_obj) ? $b_obj[0]->id : 0;
-        
-        $comp_branch_conds = ["LOWER(TRIM(c.office_branch)) = LOWER(TRIM('$u_branch_esc'))"];
-        if ($b_id > 0) {
-            $comp_branch_conds[] = "c.office_branch = '$b_id'";
-        }
-        $comp_where .= " AND (" . implode(" OR ", $comp_branch_conds) . ")";
-    }
+    $comp_where = " WHERE c.status='active'" . dataScopeCompanyWhere('c');
 
     $companies = $ai_db->aiGetQueryObj("
         SELECT c.company_name, c.phone, c.email, c.company_code,
@@ -798,6 +779,11 @@ if ($mode === 'list') {
                                                         <a class="dropdown-item py-2"
                                                             href="dsc.php?mode=edit&id=<?php echo $row->id; ?>"><i
                                                                 class="ti ti-edit me-2 text-info"></i> Edit</a>
+                                                        <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'DSC', $row->id)): ?>
+                                                        <a class="dropdown-item py-2" href="javascript:void(0);"
+                                                            onclick="openAuditHistoryModal('DSC', <?php echo intval($row->id); ?>)"><i
+                                                                class="ti ti-history me-2 text-primary"></i> Updated History</a>
+                                                        <?php endif; ?>
                                                         <?php if (isDscRenewable($row->dsc_date)): ?>
                                                         <a class="dropdown-item py-2" href="javascript:void(0)"
                                                             onclick="openRenewModal(<?php echo $row->id; ?>, '<?php echo htmlspecialchars(addslashes($row->entity_name), ENT_QUOTES); ?>', '<?php echo $row->dsc_date; ?>')"><i
@@ -827,7 +813,9 @@ if ($mode === 'list') {
                     </div>
                 </div>
                 <div class="card-footer bg-white border-top-0 p-3" id="paginationContainer">
-                    <?php if ($total_pages > 1): ?>
+                    <?php
+                    ob_start();
+                    if ($total_pages > 1): ?>
                         <nav>
                             <ul class="pagination pagination-sm justify-content-end mb-0">
                                 <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
@@ -841,7 +829,9 @@ if ($mode === 'list') {
                                         href="javascript:void(0)" onclick="loadData(2)">Next</a></li>
                             </ul>
                         </nav>
-                    <?php endif; ?>
+                    <?php endif;
+                    echo listPagerBar(0, $limit, $total_records, ob_get_clean());
+                    ?>
                 </div>
             </div>
 

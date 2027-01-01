@@ -159,6 +159,11 @@ if (isset($_POST['ajax_fetch'])) {
                                 <i class="ti ti-edit me-2 text-info fs-18"></i> Edit Role
                             </a>
                             <?php endif; ?>
+                            <?php if (aiHasAuditHistory($ai_db, $ai_conn, 'Role & Permissions', $row->id)): ?>
+                            <a class="dropdown-item py-2" href="javascript:void(0);" onclick="openAuditHistoryModal('Role & Permissions', <?php echo intval($row->id); ?>)">
+                                <i class="ti ti-history me-2 text-primary fs-18"></i> Updated History
+                            </a>
+                            <?php endif; ?>
                             <?php if ($ai_core->aiCheckPermission('manage_roles', 'delete')): ?>
                             <div class="dropdown-divider"></div>
                             <a class="dropdown-item py-2 text-danger" href="manage_roles.php?mode=delete&id=<?php echo $row->id; ?>" onclick="return confirm('Are you sure you want to delete this role?')">
@@ -264,24 +269,31 @@ if (isset($_POST['btn_submit'])) {
         exit;
     }
 
+    $current_logged_user_id = $_SESSION['id'] ?? '';
+    $old_audit_row = ($mode !== "add") ? aiFetchAuditRow($ai_db, $table, $id) : null;
     if ($mode === "add") {
         $sql = "INSERT INTO $table SET 
                 role_name='$role_name', 
                 description='$description', 
                 permissions='$permissions_json', 
-                status='$status'";
+                status='$status', 
+                created_by='$current_logged_user_id'";
         $msg = 1;
     } else {
         $sql = "UPDATE $table SET 
                 role_name='$role_name', 
                 description='$description', 
                 permissions='$permissions_json', 
-                status='$status' 
+                status='$status', 
+                updated_by='$current_logged_user_id' 
                 WHERE id='$id'";
         $msg = 2;
     }
 
     $ai_db->aiQuery($sql);
+    if ($mode !== "add") {
+        aiLogAuditChanges($ai_db, $ai_conn, $table, $id, 'Role & Permissions', $old_audit_row, 'update');
+    }
     $ai_core->aiGoPage($redirection_url . "?msg=$msg");
 }
 
